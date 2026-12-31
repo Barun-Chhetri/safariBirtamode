@@ -7,8 +7,8 @@ export const CENTER_LON = 87.9910;
 const METERS_PER_DEG_LAT = 110540;
 const METERS_PER_DEG_LON = 111320 * Math.cos((CENTER_LAT * Math.PI) / 180);
 
-/** Maximum playable radius in meters from Mukti Chowk */
-export const WORLD_RADIUS = 1520;
+/** Maximum playable radius in meters from Mukti Chowk (covers all outer school wards) */
+export const WORLD_RADIUS = 1680;
 
 export function latLonToWorld(lat: number, lon: number): Point2D {
   return {

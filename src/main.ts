@@ -531,16 +531,20 @@ function animate(): void {
       playerState.chargeProgress = playerState.battery / 100;
     }
 
-    // --- Landmark Discovery (~35 m radius) ---
+    // --- Landmark & School Campus Discovery (~38 m radius) ---
     for (const lm of LANDMARKS) {
       if (discoveredSet.has(lm.id)) continue;
       const d = Math.hypot(playerState.x - lm.position.x, playerState.z - lm.position.z);
-      if (d <= 36) {
+      if (d <= 38) {
         discoveredSet.add(lm.id);
         save.discoveredLandmarks = Array.from(discoveredSet);
         saveGameData(save);
         world.setLandmarkDiscovered(lm.id);
-        hud.showDiscoveryToast(lm.name, lm.nepaliName);
+        const detail =
+          lm.ward || lm.programs
+            ? [lm.ward, lm.roadLabel, lm.programs].filter(Boolean).join(' • ')
+            : undefined;
+        hud.showDiscoveryToast(lm.name, lm.nepaliName, detail);
         audio.playDiscovery();
       }
     }

@@ -346,20 +346,21 @@ export class GameHud {
     this.rideToastWrap.innerHTML = '';
   }
 
-  showDiscoveryToast(name: string, nepaliName: string): void {
+  showDiscoveryToast(name: string, nepaliName: string, detail?: string): void {
     const el = document.createElement('div');
     el.className =
       'animate-toast-in glass-panel border border-amber-400/70 rounded-2xl px-4 py-2.5 text-white shadow-xl max-w-xs';
     el.innerHTML = `
       <div class="text-[10px] font-black uppercase tracking-wider text-amber-300">✨ Discovered (+20 XP)</div>
-      <div class="text-sm font-bold">${name}</div>
-      <div class="text-[11px] text-amber-100/80">${nepaliName}</div>
+      <div class="text-sm font-bold leading-snug">${name}</div>
+      <div class="text-[11px] text-amber-100/85">${nepaliName}</div>
+      ${detail ? `<div class="text-[10px] text-sky-200/90 mt-0.5">${detail}</div>` : ''}
     `;
     this.discoveryToastWrap.appendChild(el);
     window.setTimeout(() => {
       el.style.transition = 'opacity 320ms ease';
       el.style.opacity = '0';
       window.setTimeout(() => el.remove(), 350);
-    }, 3600);
+    }, 4200);
   }
 }

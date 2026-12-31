@@ -259,6 +259,79 @@
         [26.6402, 87.9937],
         [26.6408, 87.9978]
       ]
+    },
+    {
+      "id": "harkalal-marga",
+      "name": "Harkalal Marga",
+      "highway": "secondary",
+      "points": [
+        [26.6379, 87.9938],
+        [26.6360, 87.9956],
+        [26.6348, 87.9985],
+        [26.63365, 87.99945],
+        [26.6365, 88.0038]
+      ]
+    },
+    {
+      "id": "birtamod-chandragadhi-ext",
+      "name": "Birtamod–Chandragadhi Road",
+      "highway": "primary",
+      "points": [
+        [26.6320, 87.9896],
+        [26.63185, 87.99006],
+        [26.63365, 87.99945]
+      ]
+    },
+    {
+      "id": "sainik-deonia-buttabari",
+      "name": "Buttabari–Deonia Road",
+      "highway": "secondary",
+      "points": [
+        [26.6395, 87.9990],
+        [26.6378, 88.0022],
+        [26.6365, 88.0038]
+      ]
+    },
+    {
+      "id": "yatayat-office-road",
+      "name": "Yatayat Office Road",
+      "highway": "secondary",
+      "points": [
+        [26.6386, 87.9856],
+        [26.63850, 87.98316],
+        [26.6402, 87.9810],
+        [26.6416, 87.9780]
+      ]
+    },
+    {
+      "id": "ram-chowk-road",
+      "name": "Ram Chowk Road",
+      "highway": "secondary",
+      "points": [
+        [26.6416, 87.9780],
+        [26.6398, 87.9776],
+        [26.63850, 87.98316]
+      ]
+    },
+    {
+      "id": "amity-road",
+      "name": "Amity Road",
+      "highway": "tertiary",
+      "points": [
+        [26.6458, 87.9885],
+        [26.64807, 87.98978],
+        [26.6476, 87.9922]
+      ]
+    },
+    {
+      "id": "anarmani-devi-road",
+      "name": "Anarmani School Link",
+      "highway": "tertiary",
+      "points": [
+        [26.6448, 87.9942],
+        [26.64713, 87.99550],
+        [26.6478, 87.9984]
+      ]
     }
   ],
   "buildings": [

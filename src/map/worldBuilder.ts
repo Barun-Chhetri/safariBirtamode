@@ -721,9 +721,14 @@ function createNameplateSprite(name: string, nepaliName: string, accentHex: stri
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const shortName =
-    name.length > 26 ? name.replace('Medical College Teaching Hospital', 'Hospital') : name;
-  ctx.font = 'bold 28px "DM Sans", sans-serif';
+  const shortName = name
+    .replace('Medical College Teaching Hospital', 'Hospital')
+    .replace('English Higher Secondary School', 'Eng. H.S.S.')
+    .replace('English Boarding Secondary School', 'Eng. Boarding')
+    .replace('Progressive English School', 'Progressive')
+    .replace('Secondary School & Indreni Campus', '& Indreni Campus')
+    .replace('Secondary School', 'Sec. School');
+  ctx.font = shortName.length > 26 ? 'bold 23px "DM Sans", sans-serif' : 'bold 28px "DM Sans", sans-serif';
   ctx.fillText(shortName, 256, 40);
 
   ctx.fillStyle = '#fde68a';
@@ -1220,7 +1225,8 @@ export function buildBirtamodeWorld(
       if (Math.hypot(x - st.position.x, z - st.position.z) < st.radius + 5 + pad) return false;
     }
     for (const lm of LANDMARKS) {
-      if (Math.hypot(x - lm.position.x, z - lm.position.z) < 11 + pad * 0.45) return false;
+      const lmClear = lm.kind === 'school' || lm.kind === 'college' ? 21 : 11;
+      if (Math.hypot(x - lm.position.x, z - lm.position.z) < lmClear + pad * 0.45) return false;
     }
     for (const seg of roadSegs) {
       if (pointToSegmentDistance(x, z, seg.ax, seg.az, seg.bx, seg.bz) < seg.halfW + pad) {
@@ -2155,6 +2161,98 @@ export function buildBirtamodeWorld(
       mRoof.scale.set(18.5, 2.4, 12.6);
       group.add(ped, ob, mBody, mRoof);
       addBlobShadow(lm.position.x - 20, lm.position.z - 18, 20, 14);
+    } else if (lm.kind === 'school' || lm.kind === 'college') {
+      // Distinct Walled Nepali School / College Campus Compound
+      const isCollege = lm.kind === 'college';
+      const isPublic = lm.sector === 'public';
+      const accentHex = new THREE.Color(lm.color);
+      const wallColor = isPublic ? 0xf3e4c3 : isCollege ? 0xeef2f7 : 0xf7f2e7;
+      const bw = isCollege ? 22 : isPublic ? 24 : 18;
+      const bd = isCollege ? 12 : 10;
+      const bh = isCollege ? 12.5 : isPublic ? 9.5 : 10.5;
+
+      // Courtyard & green assembly/playground lawn
+      const yard = new THREE.Mesh(
+        new THREE.PlaneGeometry(bw + 10, bd + 14),
+        new THREE.MeshStandardMaterial({ color: 0xb9b1a3, roughness: 0.94 }),
+      );
+      yard.rotation.x = -Math.PI / 2;
+      yard.position.set(0, 0.092, -6);
+      group.add(yard);
+
+      const turf = new THREE.Mesh(
+        new THREE.PlaneGeometry(bw + 4, 8),
+        new THREE.MeshStandardMaterial({ color: 0x4c843c, roughness: 0.95 }),
+      );
+      turf.rotation.x = -Math.PI / 2;
+      turf.position.set(0, 0.1, 1);
+      group.add(turf);
+
+      // Low compound gate pillars & welcome crossbar arch
+      const gateMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.45 });
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(0.95, 4.4, 0.95), gateMat);
+      pL.position.set(-4.2, 2.2, 5.2);
+      const pR = new THREE.Mesh(new THREE.BoxGeometry(0.95, 4.4, 0.95), gateMat);
+      pR.position.set(4.2, 2.2, 5.2);
+      const gateTop = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.9, 0.9), gateMat);
+      gateTop.position.set(0, 4.35, 5.2);
+      group.add(pL, pR, gateTop);
+
+      // Academic main building block with corrugated roof & facade texture
+      const bldg = new THREE.Mesh(
+        new THREE.BoxGeometry(bw, bh, bd),
+        new THREE.MeshStandardMaterial({
+          map: createFacadeTexture(isCollege ? 2 : isPublic ? 0 : 1),
+          color: wallColor,
+          roughness: 0.72,
+        }),
+      );
+      bldg.position.set(0, bh * 0.5, -9.5);
+      const roofMat = new THREE.MeshStandardMaterial({
+        map: createCorrugatedRoofTexture(),
+        color: accentHex,
+        roughness: 0.48,
+        metalness: 0.22,
+      });
+      const roof = new THREE.Mesh(createPitchedRoofGeometry(), roofMat);
+      roof.position.set(0, bh, -9.5);
+      roof.scale.set(bw + 0.8, 2.2, bd + 0.8);
+      group.add(bldg, roof);
+      addBlobShadow(lm.position.x, lm.position.z - 9.5, bw + 2, bd + 2);
+
+      // Accent facade fascia band
+      const band = new THREE.Mesh(
+        new THREE.BoxGeometry(bw + 0.4, 1.1, bd + 0.4),
+        gateMat,
+      );
+      band.position.set(0, bh - 0.8, -9.5);
+      group.add(band);
+
+      // Flagpole with subtle crimson/blue pennant
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.1, 7.6, 6),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.3 }),
+      );
+      pole.position.set(bw * 0.32, 3.8, 1.8);
+      const flag = new THREE.Mesh(
+        new THREE.BoxGeometry(1.15, 0.9, 0.08),
+        new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6 }),
+      );
+      flag.position.set(bw * 0.32 + 0.58, 7.0, 1.8);
+      group.add(pole, flag);
+
+      colliders.push({
+        minX: lm.position.x - bw * 0.5,
+        maxX: lm.position.x + bw * 0.5,
+        minZ: lm.position.z - 9.5 - bd * 0.5,
+        maxZ: lm.position.z - 9.5 + bd * 0.5,
+        cx: lm.position.x,
+        cz: lm.position.z - 9.5,
+        rx: bw * 0.5,
+        rz: bd * 0.5,
+        angle: 0,
+        radius: Math.hypot(bw, bd) * 0.5,
+      });
     } else {
       const ped = new THREE.Mesh(
         new THREE.CylinderGeometry(1.2, 1.7, 1.4, 8),
@@ -2192,8 +2290,15 @@ export function buildBirtamodeWorld(
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.2;
-    const sprite = createNameplateSprite(lm.name, lm.nepaliName, lm.color);
-    sprite.position.y = lm.id === 'mukti-chowk' ? 19.5 : 24;
+    const shortLabel =
+      lm.kind === 'school' || lm.kind === 'college'
+        ? `${lm.nepaliName} • ${lm.ward ?? 'Birtamod'}`
+        : lm.nepaliName;
+    const sprite = createNameplateSprite(lm.name, shortLabel, lm.color);
+    sprite.position.y = lm.id === 'mukti-chowk' ? 19.5 : lm.kind === 'school' || lm.kind === 'college' ? 20 : 24;
+    if (lm.kind === 'school' || lm.kind === 'college') {
+      sprite.scale.set(24, 6, 1);
+    }
     group.add(beam, ring, sprite);
 
     landmarkBeacons.set(lm.id, { beam, ring, sprite });

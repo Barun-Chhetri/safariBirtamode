@@ -78,8 +78,12 @@ export interface LandmarkDef {
   lat: number;
   lon: number;
   color: string;
-  kind: 'chowk' | 'hospital' | 'buspark' | 'mall' | 'gate' | 'junction';
+  kind: 'chowk' | 'hospital' | 'buspark' | 'mall' | 'gate' | 'junction' | 'school' | 'college';
   position: Point2D;
+  ward?: string;
+  roadLabel?: string;
+  programs?: string;
+  sector?: 'private' | 'public' | 'higher';
 }
 
 export interface ChargingStationDef {

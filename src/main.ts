@@ -40,17 +40,17 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-// --- Scene & Lighting (Sunny Terai Golden Hour Haze matching drone shots) ---
+// --- Scene & Lighting (Warm Golden-Hour Sun + Cool Sky Fill + Soft Exponential Haze) ---
 const scene = new THREE.Scene();
-const fog = new THREE.FogExp2(0xdcdbd2, 0.00115);
+const fog = new THREE.FogExp2(0xe6ccb0, 0.00095);
 scene.fog = fog;
-scene.background = new THREE.Color(0xdcdbd2);
+scene.background = new THREE.Color(0xe6ccb0);
 
-const hemiLight = new THREE.HemisphereLight(0xf2f6fa, 0x7a8068, 1.12);
+const hemiLight = new THREE.HemisphereLight(0xc2dcf7, 0x8b7358, 1.05);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xffeed1, 1.65);
-sunLight.position.set(120, 145, 80);
+const sunLight = new THREE.DirectionalLight(0xffd79c, 2.15);
+sunLight.position.set(-140, 95, 130);
 scene.add(sunLight);
 scene.add(sunLight.target);
 
@@ -100,7 +100,7 @@ const playerState = {
   started: false,
   mode: 'missions' as GameMode,
 };
-safari.root.position.set(playerState.x, 0, playerState.z);
+safari.root.position.set(playerState.x, 0.145, playerState.z);
 safari.root.rotation.y = playerState.heading;
 
 // --- Time-of-Day Preset Applicator ---
@@ -112,34 +112,34 @@ function applyTimeOfDay(mode: TimeOfDay): void {
 
   if (mode === 'morning') {
     fog.color.setHex(0xd4e4f0);
-    fog.density = 0.00105;
+    fog.density = 0.00088;
     scene.background = new THREE.Color(0xd4e4f0);
-    hemiLight.color.setHex(0xeef6fc);
-    hemiLight.groundColor.setHex(0x76826c);
-    hemiLight.intensity = 1.18;
-    sunLight.color.setHex(0xfffaf0);
-    sunLight.intensity = 1.55;
-    renderer.toneMappingExposure = 1.04;
-  } else if (mode === 'golden') {
-    fog.color.setHex(0xe2d8c5);
-    fog.density = 0.00118;
-    scene.background = new THREE.Color(0xe2d8c5);
-    hemiLight.color.setHex(0xf6ead6);
-    hemiLight.groundColor.setHex(0x6e765c);
-    hemiLight.intensity = 1.08;
-    sunLight.color.setHex(0xffdfa8);
+    hemiLight.color.setHex(0xd9ecff);
+    hemiLight.groundColor.setHex(0x888072);
+    hemiLight.intensity = 1.15;
+    sunLight.color.setHex(0xfff6e5);
     sunLight.intensity = 1.75;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 1.05;
+  } else if (mode === 'golden') {
+    fog.color.setHex(0xe6ccb0);
+    fog.density = 0.00095;
+    scene.background = new THREE.Color(0xe6ccb0);
+    hemiLight.color.setHex(0xc2dcf7);
+    hemiLight.groundColor.setHex(0x8b7358);
+    hemiLight.intensity = 1.05;
+    sunLight.color.setHex(0xffd79c);
+    sunLight.intensity = 2.15;
+    renderer.toneMappingExposure = 1.08;
   } else {
     fog.color.setHex(0x1f2440);
-    fog.density = 0.00175;
+    fog.density = 0.00155;
     scene.background = new THREE.Color(0x1f2440);
     hemiLight.color.setHex(0x818cf8);
     hemiLight.groundColor.setHex(0x1e293b);
-    hemiLight.intensity = 0.62;
+    hemiLight.intensity = 0.65;
     sunLight.color.setHex(0xfb923c);
-    sunLight.intensity = 0.72;
-    renderer.toneMappingExposure = 1.08;
+    sunLight.intensity = 0.85;
+    renderer.toneMappingExposure = 1.1;
   }
   hud.updateTimeOfDay(mode);
   saveGameData(save);
@@ -196,7 +196,7 @@ function resetToNearestRoad(): void {
   }
   playerState.speed = 0;
   playerState.steer = 0;
-  safari.root.position.set(playerState.x, 0, playerState.z);
+  safari.root.position.set(playerState.x, 0.145, playerState.z);
   safari.root.rotation.y = playerState.heading;
 }
 
@@ -498,7 +498,7 @@ function animate(): void {
 
     resolveCollisions(world.colliders);
 
-    safari.root.position.set(playerState.x, 0, playerState.z);
+    safari.root.position.set(playerState.x, 0.145, playerState.z);
     safari.root.rotation.y = playerState.heading;
 
     audio.updateMotor(Math.abs(playerState.speed), true);
@@ -632,8 +632,8 @@ function animate(): void {
   traffic.update(dt, { x: playerState.x, z: playerState.z }, input.honkHeld || honkTriggered);
   pedestrians.update(dt, elapsedTime, { x: playerState.x, z: playerState.z }, input.honkHeld || honkTriggered);
 
-  // Keep shadow frustum anchored tightly around the player for crisp shadows everywhere
-  sunLight.position.set(playerState.x + 100, 125, playerState.z + 70);
+  // Keep golden sun angled smoothly relative to player
+  sunLight.position.set(playerState.x - 140, 95, playerState.z + 130);
   sunLight.target.position.set(playerState.x, 0, playerState.z);
   world.skyDome.position.set(playerState.x, 0, playerState.z);
 

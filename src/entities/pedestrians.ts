@@ -98,7 +98,7 @@ export class PedestrianSystem {
         bobY = Math.abs(Math.sin(timeSec * 14 + i)) * 0.24;
       }
 
-      w.group.position.set(px, 0.06 + bobY, pz);
+      w.group.position.set(px, 0.11 + bobY, pz);
       w.group.rotation.y = Math.atan2(
         (w.b.x - w.a.x) * w.dir,
         (w.b.z - w.a.z) * w.dir,

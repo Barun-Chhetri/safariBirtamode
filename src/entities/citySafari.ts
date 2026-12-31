@@ -198,7 +198,7 @@ export function createCitySafari(): CitySafariRig {
     }),
   );
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.set(0, 0.11, -0.18);
+  contactShadow.position.set(0.22, 0.03, -0.22);
   root.add(contactShadow);
 
   const bodyTilt = new THREE.Group();

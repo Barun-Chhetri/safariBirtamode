@@ -1,0 +1,9 @@
+node_modules
+dist
+.git
+.DS_Store
+*.mp4
+Polished Blue Electric Tuk-Tuk.png
+*.log
+.env
+.env.*

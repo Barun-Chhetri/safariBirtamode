@@ -15,8 +15,19 @@ interface TrafficVehicle {
   pausedTimer: number;
 }
 
+function addVehicleShadow(g: THREE.Group, w: number, l: number): void {
+  const s = new THREE.Mesh(
+    new THREE.PlaneGeometry(w, l),
+    new THREE.MeshBasicMaterial({ color: 0x0f1218, transparent: true, opacity: 0.34, depthWrite: false }),
+  );
+  s.rotation.x = -Math.PI / 2;
+  s.position.set(0.18, 0.025, -0.12);
+  g.add(s);
+}
+
 function createMiniSafari(colorHex: number): THREE.Group {
   const g = new THREE.Group();
+  addVehicleShadow(g, 1.5, 2.5);
   const body = new THREE.Mesh(
     new THREE.BoxGeometry(1.16, 0.62, 2.15),
     new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35 }),
@@ -43,6 +54,7 @@ function createMiniSafari(colorHex: number): THREE.Group {
 
 function createMotorbike(colorHex: number): THREE.Group {
   const g = new THREE.Group();
+  addVehicleShadow(g, 0.9, 1.9);
   const chassis = new THREE.Mesh(
     new THREE.BoxGeometry(0.45, 0.55, 1.65),
     new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.4 }),
@@ -64,6 +76,7 @@ function createMotorbike(colorHex: number): THREE.Group {
 
 function createAmbientBus(colorHex: number): THREE.Group {
   const g = new THREE.Group();
+  addVehicleShadow(g, 2.9, 8.2);
   const body = new THREE.Mesh(
     new THREE.BoxGeometry(2.35, 2.55, 7.6),
     new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.48 }),
@@ -155,7 +168,7 @@ export class TrafficSystem {
 
     const px = a.x + dx * v.t + nx * Math.abs(v.laneOffset);
     const pz = a.z + dz * v.t + nz * Math.abs(v.laneOffset);
-    v.mesh.position.set(px, 0.08, pz);
+    v.mesh.position.set(px, 0.145, pz);
 
     const targetHeading = Math.atan2(tx, tz);
     const prev = this.headingMap.get(v) ?? targetHeading;

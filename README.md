@@ -4,7 +4,7 @@
 
 **Live Demo:** [https://safaribirtamode.barunchamlagain.me](https://safaribirtamode.barunchamlagain.me)
 
-A browser-based 3D driving and exploration game where you drive a **blue City Safari e-rickshaw** through the streets of **Birtamode, Jhapa, Nepal** — built on real OpenStreetMap roads and landmarks, inspired by [yatrakathmandu.com](https://yatrakathmandu.com).
+A browser-based 3D driving and exploration game where you drive a **blue City Safari e-rickshaw** through the streets of **Birtamode, Jhapa, Nepal** — built on real OpenStreetMap roads and landmarks.
 
 ## Features
 - **Custom 3D City Safari E-Rickshaw:** Procedural Three.js model featuring glossy electric-blue body panels, curved windshield with wiper blade, 3 chrome-rimmed multi-LED roof spotlights, twin red front coil springs, rear roof vent, rolled white side curtains, interior cabin fan, spinning alloy wheels, headlights at dusk, and onboard passenger slot.

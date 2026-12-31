@@ -1,0 +1,14 @@
+# Dependencies & build output
+node_modules/
+dist/
+dist-ssr/
+
+# Local OS / editor files
+.DS_Store
+*.log
+.env
+.env.*
+
+# Large raw reference media (game asset lives in public/city-safari-blue.png)
+*.mp4
+Polished Blue Electric Tuk-Tuk.png

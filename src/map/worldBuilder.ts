@@ -1,0 +1,1892 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type {
+  BuildingCollider,
+  ChargingStationDef,
+  LandmarkDef,
+  Point2D,
+  TimeOfDay,
+  WorldBuilding,
+  WorldRoad,
+} from '../types';
+import { CHARGING_STATIONS, LANDMARKS } from './landmarks';
+import { WORLD_RADIUS } from './projection';
+import { pointToSegmentDistance } from './roadGraph';
+
+export interface WorldHandles {
+  root: THREE.Group;
+  colliders: BuildingCollider[];
+  streetLightMaterials: THREE.MeshStandardMaterial[];
+  landmarkBeacons: Map<string, { beam: THREE.Mesh; ring: THREE.Mesh; sprite: THREE.Sprite }>;
+  chargingPads: Array<{ def: ChargingStationDef; ring: THREE.Mesh; glow: THREE.Mesh }>;
+  routeGroup: THREE.Group;
+  pickupMarker: THREE.Group;
+  dropoffMarker: THREE.Group;
+  skyDome: THREE.Mesh;
+  updateRoute: (points: Point2D[], colorHex: number) => void;
+  clearRoute: () => void;
+  setLandmarkDiscovered: (id: string) => void;
+  applyTimeOfDay: (mode: TimeOfDay) => void;
+  animate: (timeSec: number) => void;
+  dispose: () => void;
+}
+
+const SHOP_SIGNS: Array<{ en: string; ne: string; bg: string; fg: string }> = [
+  { en: 'HOTEL & LODGE', ne: 'होटल एण्ड लज', bg: '#881337', fg: '#fde68a' },
+  { en: 'PHARMACY', ne: 'औषधि पसल', bg: '#065f46', fg: '#ecfdf5' },
+  { en: 'TEA HOUSE', ne: 'चिया पसल', bg: '#92400e', fg: '#fef3c7' },
+  { en: 'HARDWARE', ne: 'हार्डवेयर', bg: '#1e3a8a', fg: '#e0f2fe' },
+  { en: 'MOBILE CENTER', ne: 'मोबाइल सेन्टर', bg: '#1e293b', fg: '#38bdf8' },
+  { en: 'KIRANA STORE', ne: 'किराना पसल', bg: '#9a3412', fg: '#ffedd5' },
+  { en: 'SWEET SHOP', ne: 'मिठाइ पसल', bg: '#9d174d', fg: '#fce7f3' },
+  { en: 'ELECTRONICS', ne: 'इलेक्ट्रोनिक्स', bg: '#0f766e', fg: '#ccfbf1' },
+  { en: 'FANCY STORE', ne: 'फेन्सी स्टोर', bg: '#b45309', fg: '#fffbeb' },
+  { en: 'AUTO & EV', ne: 'अटो एण्ड ईभी', bg: '#0369a1', fg: '#e0f2fe' },
+];
+
+// Authentic Nepali Terai town plaster colors directly sampled from drone frames
+const BUILDING_PALETTE = [
+  0xf2efe6, // off-white plaster
+  0xe7e1d1, // weathered cream concrete
+  0xd0d4d8, // raw cement grey
+  0xf3dfb8, // warm ochre / butter
+  0xdfeadb, // soft mint green
+  0xd3e6f2, // pale sky blue
+  0xead1cb, // soft terracotta / peach
+  0xf1d5d8, // dusty rose pink
+  0xe8c499, // sandstone / saffron
+  0xd8e4cb, // pastel pistachio
+];
+
+// Unmistakable Birtamode CGI tin/metal roof colors from drone video
+const TIN_ROOF_COLORS = {
+  blue: 0x1368c9, // dominant royal blue!
+  blueAlt: 0x1b7ad8,
+  rust: 0x9b4f2b, // rusty corrugated brown-orange
+  red: 0xb92b27, // crimson sheet metal
+  green: 0x1e6b3f, // forest green truss
+};
+
+function seededRandom(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** Weathered grey-concrete asphalt texture matching real Mahendra Highway drone shots */
+function createRoadTexture(isPrimary: boolean, isSecondary: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  // Real Birtamode highway looks light weathered warm-grey concrete, not jet-black tarmac
+  ctx.fillStyle = isPrimary ? '#5f6468' : isSecondary ? '#6e7170' : '#858278';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const rng = seededRandom(isPrimary ? 11 : isSecondary ? 23 : 37);
+  for (let i = 0; i < 2400; i++) {
+    const v = Math.floor(82 + rng() * 44);
+    ctx.fillStyle = `rgba(${v},${v - 1},${v - 3},0.22)`;
+    ctx.fillRect(rng() * 256, rng() * 256, 2, 2);
+  }
+
+  if (isPrimary) {
+    // Dusty sandy shoulders
+    ctx.fillStyle = 'rgba(176, 168, 146, 0.55)';
+    ctx.fillRect(0, 0, 14, 256);
+    ctx.fillRect(242, 0, 14, 256);
+
+    // Subtle darker tire-track patina
+    ctx.fillStyle = 'rgba(42, 45, 48, 0.18)';
+    ctx.fillRect(42, 0, 32, 256);
+    ctx.fillRect(182, 0, 32, 256);
+
+    // Faded white edge lines
+    ctx.fillStyle = 'rgba(244, 240, 228, 0.62)';
+    ctx.fillRect(16, 0, 4, 256);
+    ctx.fillRect(236, 0, 4, 256);
+
+    // Faint carriageway lane dashes
+    ctx.fillStyle = 'rgba(248, 244, 232, 0.55)';
+    ctx.fillRect(62, 20, 4, 80);
+    ctx.fillRect(62, 150, 4, 80);
+    ctx.fillRect(190, 20, 4, 80);
+    ctx.fillRect(190, 150, 4, 80);
+  } else if (isSecondary) {
+    ctx.fillStyle = 'rgba(182, 173, 150, 0.45)';
+    ctx.fillRect(0, 0, 12, 256);
+    ctx.fillRect(244, 0, 12, 256);
+    ctx.fillStyle = 'rgba(240, 235, 220, 0.42)';
+    ctx.fillRect(126, 36, 4, 72);
+    ctx.fillRect(126, 164, 4, 62);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Authentic black-and-white striped curb texture for median dividers */
+function createMedianCurbTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  for (let y = 0; y < 128; y += 32) {
+    ctx.fillStyle = (y / 32) % 2 === 0 ? '#f1f5f9' : '#1f2937';
+    ctx.fillRect(0, y, 64, 32);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Faded zebra crossing decal texture */
+function createZebraTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 128);
+  ctx.fillStyle = 'rgba(245, 243, 235, 0.72)';
+  for (let i = 0; i < 8; i++) {
+    ctx.fillRect(12 + i * 30, 8, 16, 112);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Corrugated CGI tin roof texture (adds unmistakable ribbed metal look from drone!) */
+function createCorrugatedRoofTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#e5e7eb';
+  ctx.fillRect(0, 0, 128, 128);
+  for (let x = 0; x < 128; x += 8) {
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(x, 0, 3, 128);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.fillRect(x + 4, 0, 3, 128);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Ground plane texture: lush eastern Nepal Terai plains & open green lots */
+function createGroundTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#8b9967';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const rng = seededRandom(9001);
+  for (let i = 0; i < 7500; i++) {
+    const x = rng() * 512;
+    const y = rng() * 512;
+    const r = 1 + rng() * 8;
+    const pick = rng();
+    ctx.fillStyle =
+      pick > 0.62
+        ? 'rgba(104,126,68,0.22)'
+        : pick > 0.3
+          ? 'rgba(168,162,120,0.2)'
+          : 'rgba(130,145,92,0.22)';
+    ctx.fillRect(x, y, r, r);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(96, 96);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Nepali shopfront facade texture with ground-floor rolling shutters & recessed balconies */
+function createNepaliFacadeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f5f2eb';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle weathered plaster horizontal bands & floor ledges
+  ctx.fillStyle = 'rgba(90, 82, 70, 0.24)';
+  ctx.fillRect(0, 82, 256, 6);
+  ctx.fillRect(0, 168, 256, 7);
+
+  // Ground-floor rolling metal shutters (iconic Nepali market look!)
+  for (let s = 0; s < 3; s++) {
+    const sx = 12 + s * 80;
+    ctx.fillStyle = s === 1 ? '#334155' : '#475569';
+    ctx.fillRect(sx, 184, 64, 70);
+    // Horizontal shutter slats
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    for (let ry = 188; ry < 252; ry += 6) {
+      ctx.fillRect(sx + 2, ry, 60, 2);
+    }
+    ctx.strokeStyle = 'rgba(15,23,42,0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx, 184, 64, 70);
+  }
+
+  // Upper floor recessed windows & balcony railings
+  for (let row = 0; row < 2; row++) {
+    const yBase = row === 0 ? 18 : 104;
+    for (let col = 0; col < 4; col++) {
+      const x = 14 + col * 60;
+      // Window frame
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(x, yBase, 38, 44);
+      // Tinted reflection
+      ctx.fillStyle = '#7dd3fc';
+      ctx.globalAlpha = 0.25;
+      ctx.fillRect(x + 3, yBase + 3, 32, 19);
+      ctx.globalAlpha = 1;
+      // Mullions
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, yBase, 38, 44);
+      ctx.beginPath();
+      ctx.moveTo(x + 19, yBase);
+      ctx.lineTo(x + 19, yBase + 44);
+      ctx.stroke();
+    }
+    // Thin balcony rail hint
+    ctx.fillStyle = 'rgba(51, 65, 85, 0.25)';
+    ctx.fillRect(0, yBase + 52, 256, 3);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createSignTexture(sign: { en: string; ne: string; bg: string; fg: string }): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 72;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = sign.bg;
+  ctx.fillRect(0, 0, 256, 72);
+  ctx.strokeStyle = sign.fg;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 248, 64);
+
+  ctx.fillStyle = sign.fg;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 21px "DM Sans", sans-serif';
+  ctx.fillText(sign.en, 128, 25);
+  ctx.font = '600 18px sans-serif';
+  ctx.fillText(sign.ne, 128, 51);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createNameplateSprite(name: string, nepaliName: string, accentHex: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  const pad = 10;
+  const r = 24;
+  ctx.beginPath();
+  ctx.moveTo(pad + r, pad);
+  ctx.lineTo(512 - pad - r, pad);
+  ctx.quadraticCurveTo(512 - pad, pad, 512 - pad, pad + r);
+  ctx.lineTo(512 - pad, 100 - r);
+  ctx.quadraticCurveTo(512 - pad, 100, 512 - pad - r, 100);
+  ctx.lineTo(270, 100);
+  ctx.lineTo(256, 120);
+  ctx.lineTo(242, 100);
+  ctx.lineTo(pad + r, 100);
+  ctx.quadraticCurveTo(pad, 100, pad, 100 - r);
+  ctx.lineTo(pad, pad + r);
+  ctx.quadraticCurveTo(pad, pad, pad + r, pad);
+  ctx.closePath();
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = accentHex;
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const shortName =
+    name.length > 26 ? name.replace('Medical College Teaching Hospital', 'Hospital') : name;
+  ctx.font = 'bold 28px "DM Sans", sans-serif';
+  ctx.fillText(shortName, 256, 40);
+
+  ctx.fillStyle = '#fde68a';
+  ctx.font = '600 22px sans-serif';
+  ctx.fillText(nepaliName, 256, 73);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(28, 7, 1);
+  sprite.renderOrder = 20;
+  return sprite;
+}
+
+function makeRibbonSegment(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  width: number,
+  y: number,
+  uvScaleLen: number,
+): THREE.BufferGeometry {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz);
+  const nx = (-dz / len) * (width * 0.5);
+  const nz = (dx / len) * (width * 0.5);
+  const vMax = len / uvScaleLen;
+
+  const positions = new Float32Array([
+    ax - nx, y, az - nz,
+    ax + nx, y, az + nz,
+    bx - nx, y, bz - nz,
+    bx + nx, y, bz + nz,
+  ]);
+  const normals = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
+  const uvs = new Float32Array([0, 0, 1, 0, 0, vMax, 1, vMax]);
+  const indices = [0, 2, 1, 1, 2, 3];
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geom.setIndex(indices);
+  return geom;
+}
+
+function createSkyDome(): THREE.Mesh {
+  const geom = new THREE.SphereGeometry(2600, 24, 14);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      topColor: { value: new THREE.Color('#3b6fa8') },
+      midColor: { value: new THREE.Color('#d8e2e8') },
+      bottomColor: { value: new THREE.Color('#f4d6a8') },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 midColor;
+      uniform vec3 bottomColor;
+      varying vec3 vWorldPos;
+      void main() {
+        float h = normalize(vWorldPos).y;
+        vec3 col = h > 0.1
+          ? mix(midColor, topColor, smoothstep(0.1, 0.72, h))
+          : mix(bottomColor, midColor, smoothstep(-0.08, 0.14, h));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  return new THREE.Mesh(geom, mat);
+}
+
+/** Pitched gable prism geometry for authentic Birtamode corrugated tin roofs */
+function createPitchedRoofGeometry(): THREE.BufferGeometry {
+  const hw = 0.54;
+  const hd = 0.54;
+  const h = 1.0;
+  // Two sloped planes + 2 triangular gables
+  const positions = new Float32Array([
+    // Left slope
+    -hw, 0, -hd,  0, h, -hd,   -hw, 0, hd,
+    -hw, 0, hd,   0, h, -hd,    0, h, hd,
+    // Right slope
+    0, h, -hd,    hw, 0, -hd,   0, h, hd,
+    0, h, hd,     hw, 0, -hd,   hw, 0, hd,
+    // Front gable
+    -hw, 0, hd,   0, h, hd,     hw, 0, hd,
+    // Back gable
+    hw, 0, -hd,   0, h, -hd,   -hw, 0, -hd,
+  ]);
+  const uvs = new Float32Array([
+    0, 0, 1, 0, 0, 1,
+    0, 1, 1, 0, 1, 1,
+    0, 0, 1, 0, 0, 1,
+    0, 1, 1, 0, 1, 1,
+    0, 0, 0.5, 1, 1, 0,
+    0, 0, 0.5, 1, 1, 0,
+  ]);
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function createCrossSign(size: number, color: number): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: 0.45,
+    roughness: 0.3,
+  });
+  const h = new THREE.Mesh(new THREE.BoxGeometry(size, size * 0.32, 0.4), mat);
+  const v = new THREE.Mesh(new THREE.BoxGeometry(size * 0.32, size, 0.4), mat);
+  g.add(h, v);
+  return g;
+}
+
+function createParkedBus(color: number, accent: number): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(2.55, 2.75, 9.6),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.45 }),
+  );
+  body.position.y = 1.95;
+  g.add(body);
+  const stripe = new THREE.Mesh(
+    new THREE.BoxGeometry(2.6, 0.42, 9.64),
+    new THREE.MeshStandardMaterial({ color: accent, roughness: 0.4 }),
+  );
+  stripe.position.y = 1.45;
+  g.add(stripe);
+  const glass = new THREE.Mesh(
+    new THREE.BoxGeometry(2.61, 0.9, 8.6),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.15, metalness: 0.4 }),
+  );
+  glass.position.y = 2.45;
+  g.add(glass);
+  const wheelGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.34, 10);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85 });
+  for (const [wx, wz] of [
+    [-1.25, 2.8],
+    [1.25, 2.8],
+    [-1.25, -2.8],
+    [1.25, -2.8],
+  ]) {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.position.set(wx, 0.52, wz);
+    g.add(w);
+  }
+  return g;
+}
+
+function createTargetRingGroup(colorHex: number): THREE.Group {
+  const group = new THREE.Group();
+  const outer = new THREE.Mesh(
+    new THREE.RingGeometry(4.4, 5.6, 36),
+    new THREE.MeshBasicMaterial({
+      color: colorHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+    }),
+  );
+  outer.rotation.x = -Math.PI / 2;
+  outer.position.y = 0.25;
+  outer.name = 'ringOuter';
+
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(4.4, 32),
+    new THREE.MeshBasicMaterial({
+      color: colorHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.22,
+    }),
+  );
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.y = 0.22;
+
+  const pillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.35, 3.8, 30, 18, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  pillar.position.y = 15;
+  pillar.name = 'pillar';
+
+  group.add(outer, disc, pillar);
+  group.visible = false;
+  return group;
+}
+
+function createWaitingNpc(shirtColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const pants = new THREE.Mesh(
+    new THREE.BoxGeometry(0.45, 0.78, 0.28),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 }),
+  );
+  pants.position.y = 0.39;
+  const torso = new THREE.Mesh(
+    new THREE.BoxGeometry(0.56, 0.74, 0.34),
+    new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.7 }),
+  );
+  torso.position.y = 1.15;
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24, 10, 10),
+    new THREE.MeshStandardMaterial({ color: 0xc99672, roughness: 0.65 }),
+  );
+  head.position.y = 1.76;
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.25, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 }),
+  );
+  hair.position.y = 1.79;
+  const armGeo = new THREE.BoxGeometry(0.16, 0.62, 0.16);
+  const armMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.7 });
+  const armL = new THREE.Mesh(armGeo, armMat);
+  armL.position.set(-0.38, 1.12, 0);
+  const armR = new THREE.Mesh(armGeo, armMat);
+  armR.position.set(0.38, 1.38, 0.12);
+  armR.rotation.x = -0.8;
+  armR.rotation.z = -0.35;
+  g.add(pants, torso, head, hair, armL, armR);
+  return g;
+}
+
+/** Iconic yellow-and-green elevated concrete water tower spotted in drone shot f_36! */
+function createKhanepaniWaterTower(): THREE.Group {
+  const g = new THREE.Group();
+  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xe2c75a, roughness: 0.72 });
+  const greenTankMat = new THREE.MeshStandardMaterial({ color: 0x4f7f56, roughness: 0.6 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xc9d1c8, roughness: 0.7 });
+
+  const lawn = new THREE.Mesh(
+    new THREE.CircleGeometry(14, 24),
+    new THREE.MeshStandardMaterial({ color: 0x5c8b43, roughness: 0.95 }),
+  );
+  lawn.rotation.x = -Math.PI / 2;
+  lawn.position.y = 0.06;
+  g.add(lawn);
+
+  // 8 supporting concrete legs
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI * 2) / 8;
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 19, 6), yellowMat);
+    leg.position.set(Math.cos(a) * 4.4, 9.5, Math.sin(a) * 4.4);
+    g.add(leg);
+  }
+  // Cross brace rings
+  for (const ry of [6, 12, 17.5]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(4.4, 0.3, 6, 16), yellowMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = ry;
+    g.add(ring);
+  }
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 5.4, 5.8, 18), greenTankMat);
+  tank.position.y = 21.8;
+  const dome = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 6.2, 1.4, 18), capMat);
+  dome.position.y = 25.4;
+  g.add(tank, dome);
+  return g;
+}
+
+export function buildBirtamodeWorld(
+  roads: WorldRoad[],
+  osmBuildings: WorldBuilding[],
+  discoveredIds: Set<string>,
+): WorldHandles {
+  const root = new THREE.Group();
+  const colliders: BuildingCollider[] = [];
+  const streetLightMaterials: THREE.MeshStandardMaterial[] = [];
+  const landmarkBeacons = new Map<
+    string,
+    { beam: THREE.Mesh; ring: THREE.Mesh; sprite: THREE.Sprite }
+  >();
+  const chargingPads: Array<{
+    def: ChargingStationDef;
+    ring: THREE.Mesh;
+    glow: THREE.Mesh;
+  }> = [];
+
+  // Sky Dome
+  const skyDome = createSkyDome();
+  root.add(skyDome);
+
+  // Terai Plains Ground
+  const groundTex = createGroundTexture();
+  const ground = new THREE.Mesh(
+    new THREE.CircleGeometry(WORLD_RADIUS + 1100, 48),
+    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.96, metalness: 0 }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  root.add(ground);
+
+  // Subtle playable radius ring
+  const borderRing = new THREE.Mesh(
+    new THREE.RingGeometry(WORLD_RADIUS - 12, WORLD_RADIUS + 18, 64),
+    new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.14,
+    }),
+  );
+  borderRing.rotation.x = -Math.PI / 2;
+  borderRing.position.y = 0.05;
+  root.add(borderRing);
+
+  // --- Roads (Weathered Concrete Asphalt + Dusty Shoulders + Median Dividers + Zebra Crossings) ---
+  const primaryGeoms: THREE.BufferGeometry[] = [];
+  const secondaryGeoms: THREE.BufferGeometry[] = [];
+  const localGeoms: THREE.BufferGeometry[] = [];
+  const shoulderGeoms: THREE.BufferGeometry[] = [];
+
+  const addJointDisc = (
+    list: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+    radius: number,
+    y: number,
+  ) => {
+    const disc = new THREE.CircleGeometry(radius, 12);
+    disc.rotateX(-Math.PI / 2);
+    disc.translate(x, y, z);
+    list.push(disc);
+  };
+
+  interface RoadSeg {
+    ax: number;
+    az: number;
+    bx: number;
+    bz: number;
+    halfW: number;
+  }
+  const roadSegs: RoadSeg[] = [];
+
+  const medianCurbMat = new THREE.MeshStandardMaterial({
+    map: createMedianCurbTexture(),
+    roughness: 0.85,
+  });
+  const medianLawnMat = new THREE.MeshStandardMaterial({ color: 0x4b7d3b, roughness: 0.94 });
+  const medianMatrices: THREE.Matrix4[] = [];
+  const medianLawnMatrices: THREE.Matrix4[] = [];
+  const medianShrubMatrices: THREE.Matrix4[] = [];
+  const zebraMatrices: THREE.Matrix4[] = [];
+  const dummy = new THREE.Object3D();
+
+  for (const road of roads) {
+    const isPrimary = road.roadClass === 'primary';
+    const isSecondary = road.roadClass === 'secondary';
+    const target = isPrimary ? primaryGeoms : isSecondary ? secondaryGeoms : localGeoms;
+    const y = isPrimary ? 0.08 : isSecondary ? 0.065 : 0.05;
+    const uvLen = isPrimary ? 16 : 12;
+
+    for (let i = 0; i < road.points.length; i++) {
+      const p = road.points[i];
+      if (i > 0) {
+        const prev = road.points[i - 1];
+        const dx = p.x - prev.x;
+        const dz = p.z - prev.z;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen > 0.5) {
+          target.push(makeRibbonSegment(prev.x, prev.z, p.x, p.z, road.width, y, uvLen));
+          roadSegs.push({ ax: prev.x, az: prev.z, bx: p.x, bz: p.z, halfW: road.width * 0.5 });
+
+          // Dusty concrete sidewalk shoulder (drone frames f_10, f_14, f_26)
+          if (road.roadClass !== 'local') {
+            shoulderGeoms.push(
+              makeRibbonSegment(prev.x, prev.z, p.x, p.z, road.width + 4.4, 0.036, 12),
+            );
+          }
+
+          // Continuous black-and-white curbed planted median dividers along Mahendra Highway!
+          if (isPrimary && segLen > 32) {
+            const angle = Math.atan2(dx, dz);
+            const mx = (prev.x + p.x) * 0.5;
+            const mz = (prev.z + p.z) * 0.5;
+            // Keep Mukti Chowk & immediate intersections clear
+            if (Math.hypot(mx, mz) > 36) {
+              const medLen = Math.max(8, segLen - 26);
+              dummy.position.set(mx, 0.22, mz);
+              dummy.rotation.set(0, angle, 0);
+              dummy.scale.set(1.25, 0.28, medLen);
+              dummy.updateMatrix();
+              medianMatrices.push(dummy.matrix.clone());
+
+              dummy.position.set(mx, 0.37, mz);
+              dummy.scale.set(0.85, 0.06, medLen - 0.6);
+              dummy.updateMatrix();
+              medianLawnMatrices.push(dummy.matrix.clone());
+
+              // Low green bushes along median divider
+              const bushCount = Math.max(1, Math.floor(medLen / 10));
+              for (let b = 0; b < bushCount; b++) {
+                const bt = (b + 0.5) / bushCount - 0.5;
+                dummy.position.set(
+                  mx + (dx / segLen) * bt * (medLen - 3),
+                  0.68,
+                  mz + (dz / segLen) * bt * (medLen - 3),
+                );
+                dummy.rotation.set(0, b * 1.1, 0);
+                dummy.scale.set(0.55, 0.5, 0.55);
+                dummy.updateMatrix();
+                medianShrubMatrices.push(dummy.matrix.clone());
+              }
+            }
+
+            // Zebra crossings near segment ends (matching f_10 & f_26!)
+            for (const frac of [0.1, 0.9]) {
+              const zx = prev.x + dx * frac;
+              const zz = prev.z + dz * frac;
+              if (Math.hypot(zx, zz) > 18) {
+                dummy.position.set(zx, 0.095, zz);
+                dummy.rotation.set(-Math.PI / 2, 0, -angle);
+                dummy.scale.set(road.width * 0.92, 4.2, 1);
+                dummy.updateMatrix();
+                zebraMatrices.push(dummy.matrix.clone());
+              }
+            }
+          }
+        }
+      }
+      addJointDisc(target, p.x, p.z, road.width * 0.5, y);
+      if (road.roadClass !== 'local') {
+        addJointDisc(shoulderGeoms, p.x, p.z, road.width * 0.5 + 2.2, 0.036);
+      }
+    }
+  }
+
+  // Wide paved Mukti Chowk apron plaza (just like drone frame f_30!)
+  const muktiApron = new THREE.Mesh(
+    new THREE.CircleGeometry(28, 32),
+    new THREE.MeshStandardMaterial({ color: 0x6f7272, roughness: 0.9 }),
+  );
+  muktiApron.rotation.x = -Math.PI / 2;
+  muktiApron.position.set(0, 0.072, 0);
+  root.add(muktiApron);
+
+  const mergeAndAdd = (geoms: THREE.BufferGeometry[], mat: THREE.Material) => {
+    if (geoms.length === 0) return;
+    const merged = mergeGeometries(geoms, false);
+    if (merged) {
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.receiveShadow = true;
+      root.add(mesh);
+    }
+    for (const g of geoms) g.dispose();
+  };
+
+  mergeAndAdd(shoulderGeoms, new THREE.MeshStandardMaterial({ color: 0xb5ab97, roughness: 0.94 }));
+  mergeAndAdd(localGeoms, new THREE.MeshStandardMaterial({ map: createRoadTexture(false, false), roughness: 0.92 }));
+  mergeAndAdd(secondaryGeoms, new THREE.MeshStandardMaterial({ map: createRoadTexture(false, true), roughness: 0.9 }));
+  mergeAndAdd(primaryGeoms, new THREE.MeshStandardMaterial({ map: createRoadTexture(true, false), roughness: 0.88 }));
+
+  if (medianMatrices.length > 0) {
+    const medInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), medianCurbMat, medianMatrices.length);
+    const lawnInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), medianLawnMat, medianLawnMatrices.length);
+    medianMatrices.forEach((m, i) => medInst.setMatrixAt(i, m));
+    medianLawnMatrices.forEach((m, i) => lawnInst.setMatrixAt(i, m));
+    medInst.instanceMatrix.needsUpdate = true;
+    lawnInst.instanceMatrix.needsUpdate = true;
+    root.add(medInst, lawnInst);
+  }
+  if (medianShrubMatrices.length > 0) {
+    const bushGeo = new THREE.DodecahedronGeometry(0.9, 0);
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0x3b6e2d, roughness: 0.9 });
+    const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, medianShrubMatrices.length);
+    medianShrubMatrices.forEach((m, i) => bushInst.setMatrixAt(i, m));
+    bushInst.instanceMatrix.needsUpdate = true;
+    root.add(bushInst);
+  }
+  if (zebraMatrices.length > 0) {
+    const zMat = new THREE.MeshBasicMaterial({
+      map: createZebraTexture(),
+      transparent: true,
+      depthWrite: false,
+    });
+    const zInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), zMat, zebraMatrices.length);
+    zebraMatrices.forEach((m, i) => zInst.setMatrixAt(i, m));
+    zInst.instanceMatrix.needsUpdate = true;
+    root.add(zInst);
+  }
+
+  // Bus Park wide concrete bay
+  const busParkLm = LANDMARKS.find((l) => l.id === 'birtamode-bus-park')!;
+  const busApron = new THREE.Mesh(
+    new THREE.PlaneGeometry(58, 44),
+    new THREE.MeshStandardMaterial({ color: 0x767570, roughness: 0.94 }),
+  );
+  busApron.rotation.x = -Math.PI / 2;
+  busApron.position.set(busParkLm.position.x + 8, 0.045, busParkLm.position.z - 2);
+  root.add(busApron);
+
+  // Clear-zone helper
+  const isClearForStructure = (x: number, z: number, pad: number): boolean => {
+    if (Math.hypot(x, z) < 27 + pad) return false;
+    if (
+      Math.abs(x - (busParkLm.position.x + 8)) < 30 + pad &&
+      Math.abs(z - (busParkLm.position.z - 2)) < 23 + pad
+    ) {
+      return false;
+    }
+    // Keep Khanepani water tower lawn clear (NW Birtamode area inspired by f_36)
+    if (Math.hypot(x - -210, z - -145) < 20 + pad) return false;
+    for (const st of CHARGING_STATIONS) {
+      if (Math.hypot(x - st.position.x, z - st.position.z) < st.radius + 6 + pad) return false;
+    }
+    for (const lm of LANDMARKS) {
+      if (Math.hypot(x - lm.position.x, z - lm.position.z) < 12 + pad * 0.5) return false;
+    }
+    for (const seg of roadSegs) {
+      if (pointToSegmentDistance(x, z, seg.ax, seg.az, seg.bx, seg.bz) < seg.halfW + pad) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // --- Buildings: Authentic Birtamode Mix (Blue/Rust/Red/Green Tin Roofs + Flat Concrete + Solar Panels + Water Tanks!) ---
+  type RoofStyle = 'flat' | 'blue' | 'blueAlt' | 'rust' | 'red' | 'green';
+  interface BuildingSpec {
+    x: number;
+    z: number;
+    w: number;
+    d: number;
+    h: number;
+    angle: number;
+    color: number;
+    roof: RoofStyle;
+    hasAwning: boolean;
+    hasWaterTank: boolean;
+    tankColor: number;
+    hasSolar: boolean;
+    signIndex: number;
+  }
+
+  const buildingSpecs: BuildingSpec[] = [];
+  const rng = seededRandom(202612);
+  const pickRoof = (): RoofStyle => {
+    const r = rng();
+    if (r < 0.28) return 'blue';
+    if (r < 0.44) return 'blueAlt';
+    if (r < 0.6) return 'rust';
+    if (r < 0.66) return 'red';
+    if (r < 0.72) return 'green';
+    return 'flat';
+  };
+  const pickTankColor = (): number => {
+    const r = rng();
+    if (r < 0.4) return 0x16a34a; // green plastic tank (very common in Nepal!)
+    if (r < 0.72) return 0x1d4ed8; // blue Syntax tank
+    return 0x1f2937; // black tank
+  };
+
+  const specialLandmarkCoords = [
+    LANDMARKS.find((l) => l.id === 'bc-hospital')!.position,
+    LANDMARKS.find((l) => l.id === 'kankai-hospital')!.position,
+    LANDMARKS.find((l) => l.id === 'hanuman-central')!.position,
+  ];
+
+  for (const b of osmBuildings) {
+    if (specialLandmarkCoords.some((p) => Math.hypot(p.x - b.center.x, p.z - b.center.z) < 30)) {
+      continue;
+    }
+    const maxW = Math.min(28, Math.max(8, b.radius * 1.4));
+    const maxD = Math.min(24, Math.max(7, b.radius * 1.1));
+    if (!isClearForStructure(b.center.x, b.center.z, Math.min(maxW, maxD) * 0.42)) continue;
+    let angle = 0;
+    if (b.polygon.length >= 2) {
+      angle = Math.atan2(b.polygon[1].x - b.polygon[0].x, b.polygon[1].z - b.polygon[0].z);
+    }
+    const roof = pickRoof();
+    buildingSpecs.push({
+      x: b.center.x,
+      z: b.center.z,
+      w: maxW,
+      d: maxD,
+      h: Math.min(21, b.height),
+      angle,
+      color: BUILDING_PALETTE[Math.floor(rng() * BUILDING_PALETTE.length)],
+      roof,
+      hasAwning: rng() > 0.3,
+      hasWaterTank: roof === 'flat' ? rng() > 0.15 : rng() > 0.55,
+      tankColor: pickTankColor(),
+      hasSolar: roof === 'flat' && rng() > 0.58,
+      signIndex: rng() > 0.42 ? Math.floor(rng() * SHOP_SIGNS.length) : -1,
+    });
+  }
+
+  // Dense authentic roadside Nepali town infill matching drone frames f_02..f_36
+  const placedCenters: Array<{ x: number; z: number; r: number }> = buildingSpecs.map((s) => ({
+    x: s.x,
+    z: s.z,
+    r: Math.hypot(s.w, s.d) * 0.46,
+  }));
+
+  for (const road of roads) {
+    const step = road.roadClass === 'primary' ? 19 : road.roadClass === 'secondary' ? 23 : 27;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = road.points[i];
+      const b = road.points[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const segLen = Math.hypot(dx, dz);
+      if (segLen < 14) continue;
+      const tx = dx / segLen;
+      const tz = dz / segLen;
+      const nx = -tz;
+      const nz = tx;
+      const angle = Math.atan2(dx, dz);
+
+      const count = Math.floor(segLen / step);
+      for (let k = 0; k < count; k++) {
+        const distAlong = (k + 0.5) * (segLen / count);
+        for (const side of [-1, 1]) {
+          if (rng() > (road.roadClass === 'primary' ? 0.88 : 0.72)) continue;
+          const w = 9 + rng() * 9;
+          const d = 8.5 + rng() * 7;
+          const setback = road.width * 0.5 + d * 0.5 + 3.0 + rng() * 2.4;
+          const bx = a.x + tx * distAlong + nx * side * setback;
+          const bz = a.z + tz * distAlong + nz * side * setback;
+          if (Math.hypot(bx, bz) > WORLD_RADIUS - 110) continue;
+          if (!isClearForStructure(bx, bz, d * 0.5 + 1.5)) continue;
+          const r = Math.hypot(w, d) * 0.44;
+          let overlaps = false;
+          for (const pc of placedCenters) {
+            if (Math.hypot(pc.x - bx, pc.z - bz) < pc.r + r - 1.2) {
+              overlaps = true;
+              break;
+            }
+          }
+          if (overlaps) continue;
+          if (specialLandmarkCoords.some((p) => Math.hypot(p.x - bx, p.z - bz) < 34)) continue;
+
+          placedCenters.push({ x: bx, z: bz, r });
+          const roof = pickRoof();
+          const stories =
+            road.roadClass === 'primary'
+              ? 2 + Math.floor(rng() * 3)
+              : 1 + Math.floor(rng() * 3);
+          buildingSpecs.push({
+            x: bx,
+            z: bz,
+            w,
+            d,
+            h: stories * 3.8 + rng() * 1.5,
+            angle: angle + (side === -1 ? Math.PI : 0),
+            color: BUILDING_PALETTE[Math.floor(rng() * BUILDING_PALETTE.length)],
+            roof,
+            hasAwning: road.roadClass === 'primary' || rng() > 0.4,
+            hasWaterTank: roof === 'flat' ? rng() > 0.12 : rng() > 0.55,
+            tankColor: pickTankColor(),
+            hasSolar: roof === 'flat' && rng() > 0.55,
+            signIndex:
+              road.roadClass !== 'local' && rng() > 0.34
+                ? Math.floor(rng() * SHOP_SIGNS.length)
+                : -1,
+          });
+        }
+      }
+    }
+  }
+
+  // Cap at 540 buildings — still ultra lightweight with InstancedMesh!
+  const finalBuildings = buildingSpecs.slice(0, 540);
+  const facadeTex = createNepaliFacadeTexture();
+  const bldgMat = new THREE.MeshStandardMaterial({
+    map: facadeTex,
+    roughness: 0.85,
+    metalness: 0.04,
+  });
+  const bldgInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bldgMat, finalBuildings.length);
+  bldgInst.receiveShadow = true;
+
+  const parapetInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 0.7, 1),
+    new THREE.MeshStandardMaterial({ color: 0xcbc6bb, roughness: 0.92 }),
+    finalBuildings.length,
+  );
+
+  // Corrugated tin pitched roofs (the signature visual of Birtamode!)
+  const pitchedRoofGeo = createPitchedRoofGeometry();
+  const tinRoofMat = new THREE.MeshStandardMaterial({
+    map: createCorrugatedRoofTexture(),
+    roughness: 0.52,
+    metalness: 0.25,
+  });
+  const tinSpecs = finalBuildings.filter((b) => b.roof !== 'flat');
+  const tinInst = new THREE.InstancedMesh(pitchedRoofGeo, tinRoofMat, Math.max(1, tinSpecs.length));
+
+  // Rooftop plastic water tanks (green/blue/black!)
+  const tankSpecs = finalBuildings.filter((b) => b.hasWaterTank);
+  const tankInst = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.65, 0.65, 1.35, 8),
+    new THREE.MeshStandardMaterial({ roughness: 0.5 }),
+    Math.max(1, tankSpecs.length),
+  );
+
+  // Rooftop solar panel arrays
+  const solarSpecs = finalBuildings.filter((b) => b.hasSolar);
+  const solarInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(2.6, 0.1, 1.65),
+    new THREE.MeshStandardMaterial({ color: 0x0f2a52, metalness: 0.7, roughness: 0.22 }),
+    Math.max(1, solarSpecs.length),
+  );
+
+  // Colorful corrugated awnings over ground-floor shops
+  const awningSpecs = finalBuildings.filter((b) => b.hasAwning);
+  const awningInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 0.18, 1),
+    new THREE.MeshStandardMaterial({ roughness: 0.68 }),
+    Math.max(1, awningSpecs.length),
+  );
+
+  const tempColor = new THREE.Color();
+  const signTextures = SHOP_SIGNS.map(createSignTexture);
+  const signMatrices: THREE.Matrix4[][] = SHOP_SIGNS.map(() => []);
+
+  let tinIdx = 0;
+  let tankIdx = 0;
+  let solarIdx = 0;
+  let awningIdx = 0;
+
+  for (let i = 0; i < finalBuildings.length; i++) {
+    const b = finalBuildings[i];
+    dummy.position.set(b.x, b.h * 0.5, b.z);
+    dummy.rotation.set(0, b.angle, 0);
+    dummy.scale.set(b.w, b.h, b.d);
+    dummy.updateMatrix();
+    bldgInst.setMatrixAt(i, dummy.matrix);
+    bldgInst.setColorAt(i, tempColor.setHex(b.color));
+
+    // Parapet wall trim for flat concrete roofs
+    dummy.position.set(b.x, b.h + 0.35, b.z);
+    dummy.scale.set(b.w + 0.36, b.roof === 'flat' ? 1 : 0.45, b.d + 0.36);
+    dummy.updateMatrix();
+    parapetInst.setMatrixAt(i, dummy.matrix);
+
+    if (b.roof !== 'flat') {
+      dummy.position.set(b.x, b.h + 0.18, b.z);
+      dummy.rotation.set(0, b.angle, 0);
+      dummy.scale.set(b.w, 1.85 + (i % 3) * 0.55, b.d);
+      dummy.updateMatrix();
+      tinInst.setMatrixAt(tinIdx, dummy.matrix);
+      tinInst.setColorAt(tinIdx, tempColor.setHex(TIN_ROOF_COLORS[b.roof]));
+      tinIdx++;
+    }
+
+    if (b.hasWaterTank) {
+      dummy.position.set(
+        b.x + Math.cos(b.angle) * (b.w * 0.2),
+        b.h + (b.roof === 'flat' ? 1.1 : 1.75),
+        b.z - Math.sin(b.angle) * (b.w * 0.2),
+      );
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      tankInst.setMatrixAt(tankIdx, dummy.matrix);
+      tankInst.setColorAt(tankIdx, tempColor.setHex(b.tankColor));
+      tankIdx++;
+    }
+
+    if (b.hasSolar) {
+      dummy.position.set(
+        b.x - Math.cos(b.angle) * (b.w * 0.16),
+        b.h + 0.95,
+        b.z + Math.sin(b.angle) * (b.w * 0.16),
+      );
+      dummy.rotation.set(0.32, b.angle, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      solarInst.setMatrixAt(solarIdx++, dummy.matrix);
+    }
+
+    if (b.hasAwning) {
+      const fx = Math.sin(b.angle);
+      const fz = Math.cos(b.angle);
+      dummy.position.set(
+        b.x - fx * (b.d * 0.5 + 0.95),
+        3.15,
+        b.z - fz * (b.d * 0.5 + 0.95),
+      );
+      dummy.rotation.set(0.22, b.angle, 0);
+      dummy.scale.set(b.w * 0.92, 1, 2.1);
+      dummy.updateMatrix();
+      awningInst.setMatrixAt(awningIdx, dummy.matrix);
+      awningInst.setColorAt(
+        awningIdx,
+        tempColor.setHex(i % 3 === 0 ? 0x1368c9 : i % 3 === 1 ? 0x9b4f2b : 0xb92b27),
+      );
+      awningIdx++;
+    }
+
+    if (b.signIndex >= 0 && b.h >= 5) {
+      const fx = Math.sin(b.angle);
+      const fz = Math.cos(b.angle);
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, b.angle + Math.PI, 0));
+      m.compose(
+        new THREE.Vector3(b.x - fx * (b.d * 0.5 + 0.18), 4.35, b.z - fz * (b.d * 0.5 + 0.18)),
+        q,
+        new THREE.Vector3(Math.min(6.6, b.w * 0.68), 1.8, 1),
+      );
+      signMatrices[b.signIndex].push(m);
+    }
+
+    const radius = Math.hypot(b.w, b.d) * 0.5;
+    colliders.push({
+      minX: b.x - radius,
+      maxX: b.x + radius,
+      minZ: b.z - radius,
+      maxZ: b.z + radius,
+      cx: b.x,
+      cz: b.z,
+      rx: b.w * 0.5,
+      rz: b.d * 0.5,
+      angle: b.angle,
+      radius,
+    });
+  }
+
+  bldgInst.instanceMatrix.needsUpdate = true;
+  if (bldgInst.instanceColor) bldgInst.instanceColor.needsUpdate = true;
+  parapetInst.instanceMatrix.needsUpdate = true;
+  tinInst.count = tinIdx;
+  tinInst.instanceMatrix.needsUpdate = true;
+  if (tinInst.instanceColor) tinInst.instanceColor.needsUpdate = true;
+  tankInst.count = tankIdx;
+  tankInst.instanceMatrix.needsUpdate = true;
+  if (tankInst.instanceColor) tankInst.instanceColor.needsUpdate = true;
+  solarInst.count = solarIdx;
+  solarInst.instanceMatrix.needsUpdate = true;
+  awningInst.count = awningIdx;
+  awningInst.instanceMatrix.needsUpdate = true;
+  if (awningInst.instanceColor) awningInst.instanceColor.needsUpdate = true;
+
+  root.add(bldgInst, parapetInst, tinInst, tankInst, solarInst, awningInst);
+
+  // Bilingual Nepali/English Shop Signboards
+  const signGeo = new THREE.PlaneGeometry(1, 1);
+  for (let s = 0; s < SHOP_SIGNS.length; s++) {
+    const mats = signMatrices[s];
+    if (mats.length === 0) continue;
+    const inst = new THREE.InstancedMesh(
+      signGeo,
+      new THREE.MeshBasicMaterial({ map: signTextures[s] }),
+      mats.length,
+    );
+    mats.forEach((m, i) => inst.setMatrixAt(i, m));
+    inst.instanceMatrix.needsUpdate = true;
+    root.add(inst);
+  }
+
+  // --- Parked Motorbikes lining busy road shoulders (drone shots f_10, f_18, f_26!) ---
+  const bikeMats: THREE.Matrix4[] = [];
+  for (const road of roads) {
+    if (road.roadClass !== 'primary') continue;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = road.points[i];
+      const b = road.points[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 30) continue;
+      const tx = dx / len;
+      const tz = dz / len;
+      const nx = -tz;
+      const nz = tx;
+      const angle = Math.atan2(dx, dz);
+      const parkCount = Math.min(8, Math.floor(len / 18));
+      for (let k = 0; k < parkCount; k++) {
+        const d = 14 + k * ((len - 28) / Math.max(1, parkCount));
+        const side = k % 2 === 0 ? 1 : -1;
+        const px = a.x + tx * d + nx * side * (road.width * 0.5 + 1.0);
+        const pz = a.z + tz * d + nz * side * (road.width * 0.5 + 1.0);
+        if (Math.hypot(px, pz) < 26) continue;
+        dummy.position.set(px, 0.52, pz);
+        dummy.rotation.set(0, angle + Math.PI * 0.35 * side, 0);
+        dummy.scale.set(0.42, 0.86, 1.55);
+        dummy.updateMatrix();
+        bikeMats.push(dummy.matrix.clone());
+      }
+    }
+  }
+  if (bikeMats.length > 0) {
+    const bInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshStandardMaterial({ roughness: 0.45 }),
+      bikeMats.length,
+    );
+    const bColors = [0x1f2937, 0xb91c1c, 0x1d4ed8, 0x475569, 0x0f766e];
+    bikeMats.forEach((m, i) => {
+      bInst.setMatrixAt(i, m);
+      bInst.setColorAt(i, tempColor.setHex(bColors[i % bColors.length]));
+    });
+    bInst.instanceMatrix.needsUpdate = true;
+    if (bInst.instanceColor) bInst.instanceColor.needsUpdate = true;
+    root.add(bInst);
+  }
+
+  // --- Terai Trees (Peepal/Mango + slender Betel-Nut Palms) ---
+  const treeCoords: Array<{ x: number; z: number; s: number; palm: boolean }> = [];
+  for (let i = 0; i < 420; i++) {
+    const rad = 52 + Math.pow(rng(), 0.7) * (WORLD_RADIUS - 110);
+    const theta = rng() * Math.PI * 2;
+    const x = Math.cos(theta) * rad;
+    const z = Math.sin(theta) * rad;
+    if (!isClearForStructure(x, z, 3.6)) continue;
+    let hit = false;
+    for (const c of colliders) {
+      if (Math.hypot(c.cx - x, c.cz - z) < c.radius + 2.5) {
+        hit = true;
+        break;
+      }
+    }
+    if (hit) continue;
+    treeCoords.push({ x, z, s: 0.8 + rng() * 0.9, palm: rng() > 0.72 });
+  }
+
+  const leafyTrees = treeCoords.filter((t) => !t.palm);
+  const palmTrees = treeCoords.filter((t) => t.palm);
+  if (leafyTrees.length > 0) {
+    const trunkInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.28, 0.45, 4.4, 6),
+      new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.95 }),
+      leafyTrees.length,
+    );
+    const canopyInst = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(2.8, 0),
+      new THREE.MeshStandardMaterial({ roughness: 0.9 }),
+      leafyTrees.length,
+    );
+    const greens = [0x3b6d2e, 0x487a38, 0x588a42, 0x2f5a27];
+    leafyTrees.forEach((t, i) => {
+      dummy.position.set(t.x, 2.2 * t.s, t.z);
+      dummy.rotation.set(0, i * 1.1, 0);
+      dummy.scale.set(t.s, t.s, t.s);
+      dummy.updateMatrix();
+      trunkInst.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(t.x, 5.1 * t.s, t.z);
+      dummy.scale.set(t.s * 1.12, t.s * 0.88, t.s * 1.12);
+      dummy.updateMatrix();
+      canopyInst.setMatrixAt(i, dummy.matrix);
+      canopyInst.setColorAt(i, tempColor.setHex(greens[i % greens.length]));
+    });
+    trunkInst.instanceMatrix.needsUpdate = true;
+    canopyInst.instanceMatrix.needsUpdate = true;
+    if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
+    root.add(trunkInst, canopyInst);
+  }
+  if (palmTrees.length > 0) {
+    const pTrunk = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.14, 0.24, 9.5, 6),
+      new THREE.MeshStandardMaterial({ color: 0x735c46, roughness: 0.95 }),
+      palmTrees.length,
+    );
+    const pTop = new THREE.InstancedMesh(
+      new THREE.ConeGeometry(2.3, 1.8, 7),
+      new THREE.MeshStandardMaterial({ color: 0x407532, roughness: 0.85 }),
+      palmTrees.length,
+    );
+    palmTrees.forEach((t, i) => {
+      dummy.position.set(t.x, 4.75 * t.s, t.z);
+      dummy.rotation.set(0, i, 0);
+      dummy.scale.set(t.s, t.s, t.s);
+      dummy.updateMatrix();
+      pTrunk.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(t.x, 9.6 * t.s, t.z);
+      dummy.rotation.set(Math.PI, i, 0);
+      dummy.scale.set(t.s, t.s * 0.8, t.s);
+      dummy.updateMatrix();
+      pTop.setMatrixAt(i, dummy.matrix);
+    });
+    pTrunk.instanceMatrix.needsUpdate = true;
+    pTop.instanceMatrix.needsUpdate = true;
+    root.add(pTrunk, pTop);
+  }
+
+  // --- Utility Poles, Streetlights & Overhead Cables ---
+  const poleCoords: Array<{ x: number; z: number; angle: number }> = [];
+  for (const road of roads) {
+    if (road.roadClass === 'local') continue;
+    const interval = road.roadClass === 'primary' ? 40 : 54;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = road.points[i];
+      const b = road.points[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 22) continue;
+      const tx = dx / len;
+      const tz = dz / len;
+      const nx = -tz;
+      const nz = tx;
+      const side = i % 2 === 0 ? 1 : -1;
+      const angle = Math.atan2(dx, dz);
+      const count = Math.max(1, Math.floor(len / interval));
+      for (let k = 0; k < count; k++) {
+        const d = (k + 0.5) * (len / count);
+        const px = a.x + tx * d + nx * side * (road.width * 0.5 + 1.5);
+        const pz = a.z + tz * d + nz * side * (road.width * 0.5 + 1.5);
+        if (Math.hypot(px, pz) < 20) continue;
+        poleCoords.push({
+          x: px,
+          z: pz,
+          angle: side === 1 ? angle + Math.PI / 2 : angle - Math.PI / 2,
+        });
+      }
+    }
+  }
+
+  if (poleCoords.length > 0) {
+    const poleInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.11, 0.16, 7.8, 6),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.78 }),
+      poleCoords.length,
+    );
+    const lampMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 0.14,
+      roughness: 0.25,
+    });
+    streetLightMaterials.push(lampMat);
+    const lampInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.95, 0.26, 0.44),
+      lampMat,
+      poleCoords.length,
+    );
+    poleCoords.forEach((p, i) => {
+      dummy.position.set(p.x, 3.9, p.z);
+      dummy.rotation.set(0, p.angle, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      poleInst.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(p.x + Math.sin(p.angle) * 0.5, 7.8, p.z + Math.cos(p.angle) * 0.5);
+      dummy.updateMatrix();
+      lampInst.setMatrixAt(i, dummy.matrix);
+    });
+    poleInst.instanceMatrix.needsUpdate = true;
+    lampInst.instanceMatrix.needsUpdate = true;
+    root.add(poleInst, lampInst);
+  }
+
+  const wirePoints: THREE.Vector3[] = [];
+  for (let i = 0; i < poleCoords.length - 1; i++) {
+    const a = poleCoords[i];
+    const b = poleCoords[i + 1];
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    if (d > 14 && d < 62) {
+      for (const hOff of [0, -0.45]) {
+        wirePoints.push(new THREE.Vector3(a.x, 7.0 + hOff, a.z));
+        wirePoints.push(new THREE.Vector3((a.x + b.x) * 0.5, 6.2 + hOff, (a.z + b.z) * 0.5));
+        wirePoints.push(new THREE.Vector3((a.x + b.x) * 0.5, 6.2 + hOff, (a.z + b.z) * 0.5));
+        wirePoints.push(new THREE.Vector3(b.x, 7.0 + hOff, b.z));
+      }
+    }
+  }
+  if (wirePoints.length > 0) {
+    root.add(
+      new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(wirePoints),
+        new THREE.LineBasicMaterial({ color: 0x1e293b, transparent: true, opacity: 0.52 }),
+      ),
+    );
+  }
+
+  // --- Iconic Drone-Matched Hero Landmarks ---
+  // 1) Yellow & Green Khanepani Elevated Water Tower (directly from drone frame f_36!)
+  const waterTower = createKhanepaniWaterTower();
+  waterTower.position.set(-210, 0, -145);
+  root.add(waterTower);
+
+  const tinRoofSharedMat = new THREE.MeshStandardMaterial({
+    map: createCorrugatedRoofTexture(),
+    color: 0x1368c9,
+    roughness: 0.5,
+    metalness: 0.25,
+  });
+
+  const buildLandmark = (lm: LandmarkDef) => {
+    const group = new THREE.Group();
+    group.position.set(lm.position.x, 0, lm.position.z);
+
+    if (lm.id === 'mukti-chowk') {
+      // Compact real Mukti Chowk roundabout + iconic monument pedestal (drone frame f_30!)
+      const curb = new THREE.Mesh(
+        new THREE.CylinderGeometry(8.2, 8.6, 0.52, 28),
+        new THREE.MeshStandardMaterial({ color: 0xe2ddd2, roughness: 0.85 }),
+      );
+      curb.position.y = 0.26;
+      const grass = new THREE.Mesh(
+        new THREE.CylinderGeometry(7.2, 7.2, 0.58, 28),
+        new THREE.MeshStandardMaterial({ color: 0x45793a, roughness: 0.92 }),
+      );
+      grass.position.y = 0.29;
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.3, 2.9, 1.6, 8),
+        new THREE.MeshStandardMaterial({ color: 0xf7f4eb, roughness: 0.72 }),
+      );
+      base.position.y = 1.3;
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.85, 1.35, 7.4, 8),
+        new THREE.MeshStandardMaterial({ color: 0xfcf8ee, roughness: 0.65 }),
+      );
+      shaft.position.y = 5.6;
+      const goldBand = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.02, 1.02, 0.65, 8),
+        new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.3, metalness: 0.55 }),
+      );
+      goldBand.position.y = 8.4;
+      const spire = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.95, 0),
+        new THREE.MeshStandardMaterial({
+          color: 0xfbbf24,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.32,
+          metalness: 0.75,
+          roughness: 0.2,
+        }),
+      );
+      spire.position.y = 10.6;
+      group.add(curb, grass, base, shaft, goldBand, spire);
+
+      // Signature huge lush Peepal tree on NE corner of Mukti Chowk (unmistakable in f_18 & f_30!)
+      const pTrunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.85, 1.25, 6.2, 8),
+        new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.95 }),
+      );
+      pTrunk.position.set(25, 3.1, -20);
+      const pCrown = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(8.5, 1),
+        new THREE.MeshStandardMaterial({ color: 0x336929, roughness: 0.9 }),
+      );
+      pCrown.position.set(25, 9.8, -20);
+      pCrown.scale.set(1.15, 0.78, 1.08);
+      group.add(pTrunk, pCrown);
+
+      // Long royal-blue corrugated tin market shed right beside Mukti Chowk (drone frame f_30!)
+      const shedBody = new THREE.Mesh(
+        new THREE.BoxGeometry(12, 5.2, 26),
+        new THREE.MeshStandardMaterial({ color: 0xe5e0d5, roughness: 0.85 }),
+      );
+      shedBody.position.set(-22, 2.6, -24);
+      const shedRoof = new THREE.Mesh(createPitchedRoofGeometry(), tinRoofSharedMat);
+      shedRoof.position.set(-22, 5.2, -24);
+      shedRoof.scale.set(12.8, 2.8, 26.5);
+      group.add(shedBody, shedRoof);
+
+      colliders.push(
+        { minX: -8.6, maxX: 8.6, minZ: -8.6, maxZ: 8.6, cx: 0, cz: 0, rx: 6.4, rz: 6.4, angle: 0, radius: 8.6 },
+        { minX: -28.5, maxX: -15.5, minZ: -37.5, maxZ: -10.5, cx: -22, cz: -24, rx: 6.2, rz: 13.2, angle: 0, radius: 14.6 },
+      );
+    } else if (lm.id === 'hanuman-central') {
+      // Exact drone-shot Hanuman Central (f_18 & f_28): dark grey glass complex + curved skylight atrium + orange billboard frame!
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(28, 14, 22),
+        new THREE.MeshStandardMaterial({ color: 0xcbd0d6, roughness: 0.65 }),
+      );
+      body.position.set(0, 7, 25);
+      const glassFace = new THREE.Mesh(
+        new THREE.BoxGeometry(28.4, 10, 14),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.25, metalness: 0.55 }),
+      );
+      glassFace.position.set(0, 7.6, 25);
+      // Iconic terracotta-orange billboard frame with black digital screen (visible in f_18!)
+      const bbFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(10.5, 9.2, 0.8),
+        new THREE.MeshStandardMaterial({ color: 0xd94e28, roughness: 0.45 }),
+      );
+      bbFrame.position.set(0, 8.2, 13.7);
+      const bbScreen = new THREE.Mesh(
+        new THREE.BoxGeometry(7.2, 6.2, 0.9),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2 }),
+      );
+      bbScreen.position.set(0, 8.2, 13.65);
+      // Curved vaulted roof atrium skylight
+      const atrium = new THREE.Mesh(
+        new THREE.CylinderGeometry(5.8, 5.8, 14, 12, 1, false, 0, Math.PI),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.3 }),
+      );
+      atrium.rotation.z = Math.PI / 2;
+      atrium.rotation.y = Math.PI / 2;
+      atrium.position.set(0, 14, 25);
+      group.add(body, glassFace, bbFrame, bbScreen, atrium);
+
+      colliders.push({
+        minX: lm.position.x - 14.5,
+        maxX: lm.position.x + 14.5,
+        minZ: lm.position.z + 13.5,
+        maxZ: lm.position.z + 36.5,
+        cx: lm.position.x,
+        cz: lm.position.z + 25,
+        rx: 14,
+        rz: 11,
+        angle: 0,
+        radius: 17.8,
+      });
+    } else if (lm.id === 'bc-hospital') {
+      // Expansive cream & salmon-terracotta hospital complex (visible in f_02 background!)
+      const main = new THREE.Mesh(
+        new THREE.BoxGeometry(40, 22, 18),
+        new THREE.MeshStandardMaterial({ color: 0xf4ece1, roughness: 0.5 }),
+      );
+      main.position.set(0, 11, -24);
+      const salmonWing = new THREE.Mesh(
+        new THREE.BoxGeometry(14, 22.3, 18.4),
+        new THREE.MeshStandardMaterial({ color: 0xdca48e, roughness: 0.55 }),
+      );
+      salmonWing.position.set(-13, 11.15, -24);
+      const glassStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(40.4, 12, 12.2),
+        new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.25, metalness: 0.5 }),
+      );
+      glassStrip.position.set(0, 11.8, -24);
+      const canopy = new THREE.Mesh(
+        new THREE.BoxGeometry(15, 1.1, 7),
+        new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }),
+      );
+      canopy.position.set(2, 5.2, -12.5);
+      const cross = createCrossSign(5.5, 0xef4444);
+      cross.position.set(4, 19.2, -14.6);
+      group.add(main, salmonWing, glassStrip, canopy, cross);
+      colliders.push({
+        minX: lm.position.x - 20,
+        maxX: lm.position.x + 20,
+        minZ: lm.position.z - 33,
+        maxZ: lm.position.z - 15,
+        cx: lm.position.x,
+        cz: lm.position.z - 24,
+        rx: 20,
+        rz: 9,
+        angle: 0,
+        radius: 22,
+      });
+    } else if (lm.id === 'kankai-hospital') {
+      const main = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 14, 14),
+        new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 }),
+      );
+      main.position.set(0, 7, -18);
+      const trim = new THREE.Mesh(
+        new THREE.BoxGeometry(24.4, 2.2, 14.4),
+        new THREE.MeshStandardMaterial({ color: 0x0891b2, roughness: 0.4 }),
+      );
+      trim.position.set(0, 12.6, -18);
+      const cross = createCrossSign(4.2, 0xef4444);
+      cross.position.set(0, 9.2, -10.8);
+      group.add(main, trim, cross);
+      colliders.push({
+        minX: lm.position.x - 12,
+        maxX: lm.position.x + 12,
+        minZ: lm.position.z - 25,
+        maxZ: lm.position.z - 11,
+        cx: lm.position.x,
+        cz: lm.position.z - 18,
+        rx: 12,
+        rz: 7,
+        angle: 0,
+        radius: 13.9,
+      });
+    } else if (lm.id === 'birtamode-bus-park') {
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(36, 0.7, 10),
+        new THREE.MeshStandardMaterial({ color: 0x1368c9, roughness: 0.5 }),
+      );
+      roof.position.set(10, 6.2, -14);
+      const fascia = new THREE.Mesh(
+        new THREE.BoxGeometry(36.2, 0.85, 0.6),
+        new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.45 }),
+      );
+      fascia.position.set(10, 5.8, -9.1);
+      group.add(roof, fascia);
+      for (const px of [-6, 10, 26]) {
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.28, 0.28, 6.2, 6),
+          new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 }),
+        );
+        post.position.set(px, 3.1, -14);
+        group.add(post);
+      }
+      const busColors: Array<[number, number]> = [
+        [0x15803d, 0xfef08a],
+        [0xb91c1c, 0xfde68a],
+        [0x1d4ed8, 0xe0f2fe],
+        [0xd97706, 0xffffff],
+      ];
+      busColors.forEach(([c, a], idx) => {
+        const bus = createParkedBus(c, a);
+        bus.position.set(-2 + idx * 8.5, 0, -2 + (idx % 2) * 1.5);
+        bus.rotation.y = 0.08;
+        group.add(bus);
+      });
+    } else if (lm.id === 'anarmani-charpane') {
+      const archMat = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.45 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.5, roughness: 0.3 });
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(1.8, 9.5, 1.8), archMat);
+      pL.position.set(0, 4.75, -10.5);
+      const pR = new THREE.Mesh(new THREE.BoxGeometry(1.8, 9.5, 1.8), archMat);
+      pR.position.set(0, 4.75, 10.5);
+      const top = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 23.2), goldMat);
+      top.position.set(0, 10.2, 0);
+      group.rotation.y = 0.26;
+      group.add(pL, pR, top);
+    } else if (lm.id === 'sainik-mode') {
+      // Blue-roofed market bazaar cluster (inspired by drone shot f_32!)
+      const ped = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.2, 1.7, 1.4, 8),
+        new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.7 }),
+      );
+      ped.position.set(12, 0.7, -12);
+      const ob = new THREE.Mesh(
+        new THREE.ConeGeometry(1.0, 6.2, 6),
+        new THREE.MeshStandardMaterial({ color: lm.color, roughness: 0.4 }),
+      );
+      ob.position.set(12, 4.4, -12);
+      const mBody = new THREE.Mesh(
+        new THREE.BoxGeometry(18, 4.8, 12),
+        new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.8 }),
+      );
+      mBody.position.set(-20, 2.4, -18);
+      const mRoof = new THREE.Mesh(createPitchedRoofGeometry(), tinRoofSharedMat);
+      mRoof.position.set(-20, 4.8, -18);
+      mRoof.scale.set(18.5, 2.4, 12.6);
+      group.add(ped, ob, mBody, mRoof);
+    } else {
+      const ped = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.2, 1.7, 1.4, 8),
+        new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.7 }),
+      );
+      ped.position.set(11, 0.7, -11);
+      const ob = new THREE.Mesh(
+        new THREE.ConeGeometry(1.0, 6.2, 6),
+        new THREE.MeshStandardMaterial({ color: lm.color, roughness: 0.4 }),
+      );
+      ob.position.set(11, 4.4, -11);
+      group.add(ped, ob);
+    }
+
+    const accent = new THREE.Color(lm.color);
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.4, 2.2, 54, 14, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: accent,
+        transparent: true,
+        opacity: discoveredIds.has(lm.id) ? 0.08 : 0.18,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    beam.position.y = 27;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(3.2, 4.2, 28),
+      new THREE.MeshBasicMaterial({
+        color: accent,
+        transparent: true,
+        opacity: discoveredIds.has(lm.id) ? 0.35 : 0.65,
+        side: THREE.DoubleSide,
+      }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.16;
+    const sprite = createNameplateSprite(lm.name, lm.nepaliName, lm.color);
+    sprite.position.y = lm.id === 'mukti-chowk' ? 19.5 : 24;
+    group.add(beam, ring, sprite);
+
+    landmarkBeacons.set(lm.id, { beam, ring, sprite });
+    root.add(group);
+  };
+
+  for (const lm of LANDMARKS) buildLandmark(lm);
+
+  // --- Charging Stations ---
+  for (const st of CHARGING_STATIONS) {
+    const g = new THREE.Group();
+    g.position.set(st.position.x, 0, st.position.z);
+    const pad = new THREE.Mesh(
+      new THREE.CircleGeometry(st.radius, 28),
+      new THREE.MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.22, side: THREE.DoubleSide }),
+    );
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.y = 0.15;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(st.radius - 0.85, st.radius, 32),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.19;
+    const kiosk = new THREE.Mesh(
+      new THREE.BoxGeometry(1.1, 2.7, 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 }),
+    );
+    kiosk.position.set(0, 1.35, -st.radius - 0.6);
+    const screen = new THREE.Mesh(
+      new THREE.BoxGeometry(0.75, 0.9, 0.74),
+      new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.95 }),
+    );
+    screen.position.set(0, 1.75, -st.radius - 0.6);
+    const sprite = createNameplateSprite('EV Charge Bay', 'चार्जिङ स्टेशन ⚡', '#22d3ee');
+    sprite.scale.set(16, 4, 1);
+    sprite.position.set(0, 6.2, -st.radius - 0.6);
+    g.add(pad, ring, kiosk, screen, sprite);
+    root.add(g);
+    chargingPads.push({ def: st, ring, glow: pad });
+  }
+
+  // --- Mission Route & Markers ---
+  const routeGroup = new THREE.Group();
+  root.add(routeGroup);
+
+  const pickupMarker = createTargetRingGroup(0x22c55e);
+  pickupMarker.add(createWaitingNpc(0x3b82f6));
+  root.add(pickupMarker);
+
+  const dropoffMarker = createTargetRingGroup(0xf97316);
+  root.add(dropoffMarker);
+
+  const clearRoute = () => {
+    while (routeGroup.children.length > 0) {
+      const child = routeGroup.children[0] as THREE.Mesh;
+      routeGroup.remove(child);
+      child.geometry?.dispose();
+      if (child.material) {
+        if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+        else child.material.dispose();
+      }
+    }
+  };
+
+  const updateRoute = (points: Point2D[], colorHex: number) => {
+    clearRoute();
+    if (points.length < 2) return;
+    const geoms: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i];
+      const b = points[i + 1];
+      if (Math.hypot(b.x - a.x, b.z - a.z) < 0.8) continue;
+      geoms.push(makeRibbonSegment(a.x, a.z, b.x, b.z, 2.4, 0.24, 6));
+      const disc = new THREE.CircleGeometry(1.2, 10);
+      disc.rotateX(-Math.PI / 2);
+      disc.translate(b.x, 0.24, b.z);
+      geoms.push(disc);
+    }
+    if (geoms.length === 0) return;
+    const merged = mergeGeometries(geoms, false);
+    for (const g of geoms) g.dispose();
+    if (!merged) return;
+    const mesh = new THREE.Mesh(
+      merged,
+      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.78, depthWrite: false }),
+    );
+    mesh.renderOrder = 4;
+    routeGroup.add(mesh);
+  };
+
+  const setLandmarkDiscovered = (id: string) => {
+    const entry = landmarkBeacons.get(id);
+    if (!entry) return;
+    (entry.beam.material as THREE.MeshBasicMaterial).opacity = 0.08;
+    (entry.ring.material as THREE.MeshBasicMaterial).opacity = 0.32;
+  };
+
+  const applyTimeOfDay = (mode: TimeOfDay) => {
+    const skyMat = skyDome.material as THREE.ShaderMaterial;
+    if (mode === 'morning') {
+      skyMat.uniforms.topColor.value.set('#3b73b9');
+      skyMat.uniforms.midColor.value.set('#d5e6f2');
+      skyMat.uniforms.bottomColor.value.set('#f2f6f8');
+      streetLightMaterials.forEach((m) => (m.emissiveIntensity = 0.08));
+    } else if (mode === 'golden') {
+      // Warm sunny eastern Nepal Terai afternoon / golden hour haze matching drone footage
+      skyMat.uniforms.topColor.value.set('#3668a0');
+      skyMat.uniforms.midColor.value.set('#dce2e4');
+      skyMat.uniforms.bottomColor.value.set('#f5d7ab');
+      streetLightMaterials.forEach((m) => (m.emissiveIntensity = 0.26));
+    } else {
+      skyMat.uniforms.topColor.value.set('#0f172a');
+      skyMat.uniforms.midColor.value.set('#312e81');
+      skyMat.uniforms.bottomColor.value.set('#7c2d12');
+      streetLightMaterials.forEach((m) => (m.emissiveIntensity = 1.9));
+    }
+  };
+
+  const animate = (timeSec: number) => {
+    const pulse = 1 + Math.sin(timeSec * 3.2) * 0.09;
+    for (const cp of chargingPads) {
+      cp.ring.scale.set(pulse, pulse, 1);
+      (cp.glow.material as THREE.MeshBasicMaterial).opacity =
+        0.16 + Math.sin(timeSec * 3.2) * 0.08;
+    }
+    if (pickupMarker.visible) {
+      const r = pickupMarker.getObjectByName('ringOuter');
+      if (r) r.scale.set(pulse, pulse, 1);
+      const npc = pickupMarker.children[3];
+      if (npc) npc.position.y = Math.abs(Math.sin(timeSec * 4.5)) * 0.25;
+    }
+    if (dropoffMarker.visible) {
+      const r = dropoffMarker.getObjectByName('ringOuter');
+      if (r) r.scale.set(pulse, pulse, 1);
+    }
+    let idx = 0;
+    for (const [, entry] of landmarkBeacons) {
+      entry.sprite.position.y = (idx === 0 ? 19.5 : 24) + Math.sin(timeSec * 1.4 + idx) * 0.45;
+      idx++;
+    }
+  };
+
+  const dispose = () => clearRoute();
+
+  return {
+    root,
+    colliders,
+    streetLightMaterials,
+    landmarkBeacons,
+    chargingPads,
+    routeGroup,
+    pickupMarker,
+    dropoffMarker,
+    skyDome,
+    updateRoute,
+    clearRoute,
+    setLandmarkDiscovered,
+    applyTimeOfDay,
+    animate,
+    dispose,
+  };
+}

@@ -1,0 +1,344 @@
+{
+  "roads": [
+    {
+      "id": "mahendra-hw-west",
+      "name": "Mahendra Highway (West)",
+      "highway": "trunk",
+      "points": [
+        [26.6458, 87.9735],
+        [26.6445, 87.9775],
+        [26.6438, 87.9805],
+        [26.6435, 87.9830],
+        [26.6432, 87.9855],
+        [26.6431, 87.9882],
+        [26.6430, 87.9910]
+      ]
+    },
+    {
+      "id": "mahendra-hw-east",
+      "name": "Mahendra Highway (East)",
+      "highway": "trunk",
+      "points": [
+        [26.6430, 87.9910],
+        [26.6424, 87.9935],
+        [26.6416, 87.9960],
+        [26.6408, 87.9978],
+        [26.6395, 87.9990],
+        [26.6382, 88.0020],
+        [26.6372, 88.0055]
+      ]
+    },
+    {
+      "id": "bhadrapur-road-south",
+      "name": "Bhadrapur Road",
+      "highway": "primary",
+      "points": [
+        [26.6430, 87.9910],
+        [26.6405, 87.9908],
+        [26.6378, 87.9905],
+        [26.6352, 87.9901],
+        [26.6320, 87.9896]
+      ]
+    },
+    {
+      "id": "shanischare-road-north",
+      "name": "Shanischare Road",
+      "highway": "primary",
+      "points": [
+        [26.6430, 87.9910],
+        [26.6452, 87.9915],
+        [26.6476, 87.9922],
+        [26.6502, 87.9930],
+        [26.6535, 87.9938]
+      ]
+    },
+    {
+      "id": "bc-hospital-road",
+      "name": "B&C Hospital Road",
+      "highway": "secondary",
+      "points": [
+        [26.6416, 87.9960],
+        [26.6434, 87.9969],
+        [26.6454, 87.9980],
+        [26.6478, 87.9984],
+        [26.6498, 87.9972],
+        [26.6502, 87.9930]
+      ]
+    },
+    {
+      "id": "sainik-bc-link",
+      "name": "Sainik–B&C Link Road",
+      "highway": "secondary",
+      "points": [
+        [26.6395, 87.9990],
+        [26.6415, 87.9998],
+        [26.6439, 87.9994],
+        [26.6454, 87.9980]
+      ]
+    },
+    {
+      "id": "buspark-west-road",
+      "name": "Bus Park West Access",
+      "highway": "secondary",
+      "points": [
+        [26.6432, 87.9855],
+        [26.6410, 87.9855],
+        [26.6386, 87.9856],
+        [26.6362, 87.9858]
+      ]
+    },
+    {
+      "id": "buspark-south-loop",
+      "name": "Bus Park–Urbashi Road",
+      "highway": "secondary",
+      "points": [
+        [26.6410, 87.9855],
+        [26.6407, 87.9882],
+        [26.6405, 87.9908]
+      ]
+    },
+    {
+      "id": "urbashi-sainik-south",
+      "name": "Urbashi–Sainik South Road",
+      "highway": "secondary",
+      "points": [
+        [26.6378, 87.9905],
+        [26.6379, 87.9938],
+        [26.6384, 87.9968],
+        [26.6395, 87.9990]
+      ]
+    },
+    {
+      "id": "urbashi-west-link",
+      "name": "Urbashi–Bus Park South Lane",
+      "highway": "tertiary",
+      "points": [
+        [26.6386, 87.9856],
+        [26.6382, 87.9882],
+        [26.6378, 87.9905]
+      ]
+    },
+    {
+      "id": "hanuman-north-road",
+      "name": "Hanuman Central–Shanischare Link",
+      "highway": "secondary",
+      "points": [
+        [26.6424, 87.9935],
+        [26.6448, 87.9942],
+        [26.6476, 87.9922]
+      ]
+    },
+    {
+      "id": "hanuman-south-road",
+      "name": "City Center Market Lane",
+      "highway": "tertiary",
+      "points": [
+        [26.6424, 87.9935],
+        [26.6402, 87.9937],
+        [26.6379, 87.9938]
+      ]
+    },
+    {
+      "id": "kankai-north-road",
+      "name": "Kankai North Road",
+      "highway": "secondary",
+      "points": [
+        [26.6435, 87.9830],
+        [26.6462, 87.9834],
+        [26.6486, 87.9845],
+        [26.6494, 87.9884],
+        [26.6476, 87.9922]
+      ]
+    },
+    {
+      "id": "mukti-north-west",
+      "name": "Adarsha Marg",
+      "highway": "tertiary",
+      "points": [
+        [26.6431, 87.9882],
+        [26.6458, 87.9885],
+        [26.6494, 87.9884]
+      ]
+    },
+    {
+      "id": "charpane-north-road",
+      "name": "Charpane Ring Road",
+      "highway": "secondary",
+      "points": [
+        [26.6445, 87.9775],
+        [26.6472, 87.9782],
+        [26.6488, 87.9808],
+        [26.6486, 87.9845]
+      ]
+    },
+    {
+      "id": "charpane-south-road",
+      "name": "Anarmani South Road",
+      "highway": "secondary",
+      "points": [
+        [26.6445, 87.9775],
+        [26.6416, 87.9780],
+        [26.6396, 87.9808],
+        [26.6386, 87.9856]
+      ]
+    },
+    {
+      "id": "kankai-south-lane",
+      "name": "Kankai Hospital South Lane",
+      "highway": "tertiary",
+      "points": [
+        [26.6435, 87.9830],
+        [26.6412, 87.9828],
+        [26.6396, 87.9808]
+      ]
+    },
+    {
+      "id": "buspark-kankai-cross",
+      "name": "Transit Marg",
+      "highway": "residential",
+      "points": [
+        [26.6412, 87.9828],
+        [26.6410, 87.9855]
+      ]
+    },
+    {
+      "id": "central-north-east",
+      "name": "Siddhartha Marg",
+      "highway": "residential",
+      "points": [
+        [26.6448, 87.9942],
+        [26.6454, 87.9980]
+      ]
+    },
+    {
+      "id": "north-bazaar-cross",
+      "name": "Birtamode North Bazaar",
+      "highway": "residential",
+      "points": [
+        [26.6462, 87.9834],
+        [26.6458, 87.9885],
+        [26.6452, 87.9915]
+      ]
+    },
+    {
+      "id": "south-college-road",
+      "name": "Campus South Road",
+      "highway": "residential",
+      "points": [
+        [26.6362, 87.9858],
+        [26.6352, 87.9901],
+        [26.6355, 87.9946],
+        [26.6384, 87.9968]
+      ]
+    },
+    {
+      "id": "east-garamani-north",
+      "name": "Garamani Link",
+      "highway": "residential",
+      "points": [
+        [26.6382, 88.0020],
+        [26.6415, 88.0025],
+        [26.6439, 87.9994]
+      ]
+    },
+    {
+      "id": "east-sainik-south",
+      "name": "Sainik South Colony Road",
+      "highway": "residential",
+      "points": [
+        [26.6395, 87.9990],
+        [26.6364, 87.9992],
+        [26.6355, 87.9946]
+      ]
+    },
+    {
+      "id": "bhadrapur-east-lane",
+      "name": "Udaya Marg",
+      "highway": "residential",
+      "points": [
+        [26.6402, 87.9937],
+        [26.6408, 87.9978]
+      ]
+    }
+  ],
+  "buildings": [
+    {
+      "id": "b-bc-main",
+      "name": "B&C Teaching Hospital",
+      "levels": 6,
+      "buildingType": "hospital",
+      "polygon": [
+        [26.6458, 87.9974],
+        [26.6458, 87.9988],
+        [26.6465, 87.9988],
+        [26.6465, 87.9974],
+        [26.6458, 87.9974]
+      ]
+    },
+    {
+      "id": "b-hanuman-central",
+      "name": "Hanuman Central",
+      "levels": 5,
+      "buildingType": "commercial",
+      "polygon": [
+        [26.6413, 87.9939],
+        [26.6413, 87.9948],
+        [26.6420, 87.9948],
+        [26.6420, 87.9939],
+        [26.6413, 87.9939]
+      ]
+    },
+    {
+      "id": "b-kankai-hosp",
+      "name": "Kankai Hospital",
+      "levels": 4,
+      "buildingType": "hospital",
+      "polygon": [
+        [26.6439, 87.9825],
+        [26.6439, 87.9836],
+        [26.6445, 87.9836],
+        [26.6445, 87.9825],
+        [26.6439, 87.9825]
+      ]
+    },
+    {
+      "id": "b-buspark-terminal",
+      "name": "Bus Park Terminal",
+      "levels": 2,
+      "buildingType": "station",
+      "polygon": [
+        [26.6415, 87.9859],
+        [26.6415, 87.9869],
+        [26.6419, 87.9869],
+        [26.6419, 87.9859],
+        [26.6415, 87.9859]
+      ]
+    },
+    {
+      "id": "b-mukti-nw",
+      "name": "Hotel Mechi Crown Annex",
+      "levels": 4,
+      "buildingType": "commercial",
+      "polygon": [
+        [26.6435, 87.9901],
+        [26.6435, 87.9906],
+        [26.6441, 87.9906],
+        [26.6441, 87.9901],
+        [26.6435, 87.9901]
+      ]
+    },
+    {
+      "id": "b-mukti-se",
+      "name": "Mukti Plaza",
+      "levels": 3,
+      "buildingType": "commercial",
+      "polygon": [
+        [26.6420, 87.9914],
+        [26.6420, 87.9921],
+        [26.6425, 87.9921],
+        [26.6425, 87.9914],
+        [26.6420, 87.9914]
+      ]
+    }
+  ]
+}
